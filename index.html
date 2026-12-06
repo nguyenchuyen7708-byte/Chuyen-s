@@ -1,0 +1,3810 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>BamboPlan — Sổ Kế Hoạch & Quản Lý Thời Gian Cá Nhân</title>
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
+            mono: ['JetBrains Mono', 'Fira Code', 'monospace'],
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- React 18 & Babel Standalone -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <!-- Firebase Realtime Database SDK Compat v10.12.2 -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+
+  <style>
+    :root {
+      --bg-app: #09090b;
+      --bg-card: #141418;
+      --bg-subtle: #1e1e24;
+      --border-card: #27272f;
+      --text-main: #f4f4f5;
+      --text-muted: #a1a1aa;
+      --accent: #6366f1;
+      --accent-hover: #4f46e5;
+      --accent-soft: rgba(99, 102, 241, 0.14);
+    }
+
+    body {
+      background-color: var(--bg-app);
+      color: var(--text-main);
+      transition: background-color 0.25s ease, color 0.25s ease;
+    }
+
+    .bento-card {
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-card);
+      transition: border-color 0.2s ease, background-color 0.25s ease, transform 0.2s ease;
+    }
+
+    .bento-subtle {
+      background-color: var(--bg-subtle);
+    }
+
+    .bento-border {
+      border-color: var(--border-card);
+    }
+
+    .text-muted {
+      color: var(--text-muted);
+    }
+
+    .accent-bg {
+      background-color: var(--accent);
+      color: #ffffff;
+    }
+    .accent-bg:hover {
+      background-color: var(--accent-hover);
+    }
+
+    .accent-soft {
+      background-color: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .accent-text {
+      color: var(--accent);
+    }
+
+    .accent-ring:focus {
+      outline: none;
+      box-shadow: 0 0 0 2px var(--accent);
+    }
+
+    /* Thanh cuộn tối giản */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.35);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(148, 163, 184, 0.6);
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+  </style>
+</head>
+
+<body class="font-sans antialiased selection:bg-indigo-500 selection:text-white">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef, useMemo, useCallback } = React;
+
+    /* ============================================================================
+       MODULE 1: CẤU HÌNH FIREBASE REALTIME DATABASE & LOCALSTORAGE DỰ PHÒNG
+       ============================================================================ */
+    const firebaseConfig = {
+      apiKey: "AIzaSyCFutEHAjfrKKYZqaQRayGqIw4DI2_qfZE",
+      authDomain: "plan-dd83b.firebaseapp.com",
+      databaseURL: "https://plan-dd83b-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "plan-dd83b",
+      storageBucket: "plan-dd83b.firebasestorage.app",
+      messagingSenderId: "149947990307",
+      appId: "1:149947990307:web:a8255a439a1ef322d18c96",
+      measurementId: "G-C2382Q1GL2"
+    };
+
+    const FIREBASE_DB_PATH = "bamboplan_data/main_user";
+    const LOCAL_STORAGE_KEY = "bamboplan_workspace_v2";
+    const CLIENT_SESSION_ID = "client_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
+
+    const generateId = (prefix = "id") =>
+      `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+    const safeReadLocalStorage = () => {
+      try {
+        const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
+        return raw ? JSON.parse(raw) : null;
+      } catch (e) {
+        console.warn("Không thể đọc localStorage:", e);
+        return null;
+      }
+    };
+
+    const safeWriteLocalStorage = (payload) => {
+      try {
+        window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(payload));
+      } catch (e) {
+        console.warn("Không thể ghi localStorage:", e);
+      }
+    };
+
+    const normalizeArray = (val, fallback = []) => {
+      if (Array.isArray(val)) return val;
+      if (val && typeof val === "object") return Object.values(val);
+      return fallback;
+    };
+
+    /* ============================================================================
+       MODULE 2: 9 BẢNG MÀU AESTHETIC, DANH MỤC (TAGS) & DỮ LIỆU KHỞI TẠO
+       ============================================================================ */
+    const THEME_PALETTES = [
+      {
+        id: "midnight",
+        name: "Midnight Indigo",
+        mode: "dark",
+        preview: ["#09090b", "#141418", "#6366f1"],
+        vars: {
+          "--bg-app": "#09090b",
+          "--bg-card": "#131317",
+          "--bg-subtle": "#1d1d24",
+          "--border-card": "#272730",
+          "--text-main": "#f4f4f5",
+          "--text-muted": "#a1a1aa",
+          "--accent": "#6366f1",
+          "--accent-hover": "#4f46e5",
+          "--accent-soft": "rgba(99, 102, 241, 0.16)"
+        }
+      },
+      {
+        id: "bamboo",
+        name: "Bamboo Forest",
+        mode: "dark",
+        preview: ["#07120e", "#0e1d17", "#10b981"],
+        vars: {
+          "--bg-app": "#07120e",
+          "--bg-card": "#0e1d17",
+          "--bg-subtle": "#152a22",
+          "--border-card": "#1f3d32",
+          "--text-main": "#ecfdf5",
+          "--text-muted": "#93b8aa",
+          "--accent": "#10b981",
+          "--accent-hover": "#059669",
+          "--accent-soft": "rgba(16, 185, 129, 0.16)"
+        }
+      },
+      {
+        id: "nord",
+        name: "Nord Frost",
+        mode: "dark",
+        preview: ["#1c212b", "#242b38", "#38bdf8"],
+        vars: {
+          "--bg-app": "#1a202c",
+          "--bg-card": "#232a37",
+          "--bg-subtle": "#2d3647",
+          "--border-card": "#394459",
+          "--text-main": "#f1f5f9",
+          "--text-muted": "#94a3b8",
+          "--accent": "#38bdf8",
+          "--accent-hover": "#0284c7",
+          "--accent-soft": "rgba(56, 189, 248, 0.16)"
+        }
+      },
+      {
+        id: "obsidian",
+        name: "Obsidian Rose",
+        mode: "dark",
+        preview: ["#0d0a0c", "#181216", "#f43f5e"],
+        vars: {
+          "--bg-app": "#0d0a0c",
+          "--bg-card": "#181216",
+          "--bg-subtle": "#241b21",
+          "--border-card": "#362731",
+          "--text-main": "#fdf2f8",
+          "--text-muted": "#b89fae",
+          "--accent": "#f43f5e",
+          "--accent-hover": "#e11d48",
+          "--accent-soft": "rgba(244, 63, 94, 0.16)"
+        }
+      },
+      {
+        id: "espresso",
+        name: "Espresso Amber",
+        mode: "dark",
+        preview: ["#14100d", "#1f1914", "#f59e0b"],
+        vars: {
+          "--bg-app": "#14100d",
+          "--bg-card": "#1f1914",
+          "--bg-subtle": "#2b231c",
+          "--border-card": "#3f3328",
+          "--text-main": "#fef3c7",
+          "--text-muted": "#bca792",
+          "--accent": "#f59e0b",
+          "--accent-hover": "#d97706",
+          "--accent-soft": "rgba(245, 158, 11, 0.16)"
+        }
+      },
+      {
+        id: "matcha",
+        name: "Matcha Cream",
+        mode: "light",
+        preview: ["#f4f7f2", "#ffffff", "#4d7c0f"],
+        vars: {
+          "--bg-app": "#f2f6ef",
+          "--bg-card": "#ffffff",
+          "--bg-subtle": "#e8efe3",
+          "--border-card": "#d5e2cd",
+          "--text-main": "#1c2618",
+          "--text-muted": "#5d6e56",
+          "--accent": "#4d7c0f",
+          "--accent-hover": "#3f6212",
+          "--accent-soft": "rgba(77, 124, 15, 0.12)"
+        }
+      },
+      {
+        id: "paper",
+        name: "Minimal Paper",
+        mode: "light",
+        preview: ["#f4f4f5", "#ffffff", "#18181b"],
+        vars: {
+          "--bg-app": "#f4f4f5",
+          "--bg-card": "#ffffff",
+          "--bg-subtle": "#ececef",
+          "--border-card": "#e4e4e7",
+          "--text-main": "#18181b",
+          "--text-muted": "#71717a",
+          "--accent": "#2563eb",
+          "--accent-hover": "#1d4ed8",
+          "--accent-soft": "rgba(37, 99, 235, 0.12)"
+        }
+      },
+      {
+        id: "sakura",
+        name: "Sakura Mist",
+        mode: "light",
+        preview: ["#fdf4f6", "#ffffff", "#db2777"],
+        vars: {
+          "--bg-app": "#fdf4f6",
+          "--bg-card": "#ffffff",
+          "--bg-subtle": "#f9e7ec",
+          "--border-card": "#f3d1dc",
+          "--text-main": "#311521",
+          "--text-muted": "#8a5a6e",
+          "--accent": "#db2777",
+          "--accent-hover": "#be185d",
+          "--accent-soft": "rgba(219, 39, 119, 0.12)"
+        }
+      },
+      {
+        id: "ocean",
+        name: "Ocean Breeze",
+        mode: "light",
+        preview: ["#f0f7fa", "#ffffff", "#0284c7"],
+        vars: {
+          "--bg-app": "#eef6fa",
+          "--bg-card": "#ffffff",
+          "--bg-subtle": "#e1eff6",
+          "--border-card": "#cbe2ee",
+          "--text-main": "#0f2533",
+          "--text-muted": "#4b6f84",
+          "--accent": "#0284c7",
+          "--accent-hover": "#0369a1",
+          "--accent-soft": "rgba(2, 132, 199, 0.12)"
+        }
+      }
+    ];
+
+    const DEFAULT_TAGS = [
+      { id: "tag_study", name: "Học tập", color: "#3b82f6" },
+      { id: "tag_union", name: "Đoàn / Sự kiện", color: "#06b6d4" },
+      { id: "tag_research", name: "Nghiên cứu", color: "#8b5cf6" },
+      { id: "tag_business", name: "Kinh doanh", color: "#f59e0b" },
+      { id: "tag_sport", name: "Thể thao", color: "#10b981" },
+      { id: "tag_personal", name: "Cá nhân", color: "#ec4899" }
+    ];
+
+    const PRIORITIES = [
+      { id: "high", label: "Cao", colorClass: "bg-rose-500/15 text-rose-500 border-rose-500/30" },
+      { id: "medium", label: "Trung bình", colorClass: "bg-amber-500/15 text-amber-500 border-amber-500/30" },
+      { id: "low", label: "Thấp", colorClass: "bg-emerald-500/15 text-emerald-500 border-emerald-500/30" }
+    ];
+
+    const WEEKDAYS_META = [
+      { jsDay: 1, short: "T2", full: "Thứ 2" },
+      { jsDay: 2, short: "T3", full: "Thứ 3" },
+      { jsDay: 3, short: "T4", full: "Thứ 4" },
+      { jsDay: 4, short: "T5", full: "Thứ 5" },
+      { jsDay: 5, short: "T6", full: "Thứ 6" },
+      { jsDay: 6, short: "T7", full: "Thứ 7" },
+      { jsDay: 0, short: "CN", full: "Chủ nhật" }
+    ];
+
+    const NAV_TABS = [
+      { id: "dashboard", label: "Tổng quan", icon: "◫" },
+      { id: "weekly", label: "Lịch Tuần", icon: "📅" },
+      { id: "daily", label: "Timeline 24h", icon: "⏱" },
+      { id: "focus", label: "Tập trung & Lofi", icon: "🎧" },
+      { id: "backlog", label: "Backlog & Lịch lặp", icon: "☑" },
+      { id: "analytics", label: "Thống kê", icon: "📊" },
+      { id: "settings", label: "Cài đặt", icon: "⚙" }
+    ];
+
+    /* ============================================================================
+       MODULE 3: TIỆN ÍCH NGÀY GIỜ (GMT+7), XẾP CỘT LƯỚI TUẦN & CẢNH BÁO TRÙNG LỊCH
+       ============================================================================ */
+    const formatLocalDate = (dateObj) => {
+      const y = dateObj.getFullYear();
+      const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+      const d = String(dateObj.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    };
+
+    const parseLocalDate = (dateStr) => {
+      if (!dateStr) return new Date();
+      const [y, m, d] = dateStr.split("-").map(Number);
+      return new Date(y, (m || 1) - 1, d || 1);
+    };
+
+    const getTodayDateStr = () => formatLocalDate(new Date());
+
+    const addDaysToDateStr = (dateStr, offset) => {
+      const dt = parseLocalDate(dateStr);
+      dt.setDate(dt.getDate() + offset);
+      return formatLocalDate(dt);
+    };
+
+    // Lấy ngày Thứ 2 đầu tuần của một ngày bất kỳ
+    const getMondayOfWeek = (dateStr) => {
+      const dt = parseLocalDate(dateStr);
+      const day = dt.getDay(); // 0=CN, 1=T2...
+      const diff = day === 0 ? -6 : 1 - day;
+      dt.setDate(dt.getDate() + diff);
+      return formatLocalDate(dt);
+    };
+
+    const formatShortVNDate = (dateStr) => {
+      const dt = parseLocalDate(dateStr);
+      const dd = String(dt.getDate()).padStart(2, "0");
+      const mm = String(dt.getMonth() + 1).padStart(2, "0");
+      return `${dd}/${mm}`;
+    };
+
+    const timeStrToMinutes = (timeStr) => {
+      if (!timeStr || !timeStr.includes(":")) return 0;
+      const [h, m] = timeStr.split(":").map(Number);
+      return h * 60 + m;
+    };
+
+    const minutesToTimeStr = (totalMinutes) => {
+      const clamped = Math.max(0, Math.min(1439, Math.round(totalMinutes)));
+      const h = String(Math.floor(clamped / 60)).padStart(2, "0");
+      const m = String(clamped % 60).padStart(2, "0");
+      return `${h}:${m}`;
+    };
+
+    const getBlockDurationMinutes = (startTime, endTime) => {
+      const s = timeStrToMinutes(startTime);
+      const e = timeStrToMinutes(endTime);
+      return e > s ? e - s : 0;
+    };
+
+    const formatDurationVi = (minutes) => {
+      if (minutes <= 0) return "0p";
+      const h = Math.floor(minutes / 60);
+      const m = Math.round(minutes % 60);
+      if (h > 0 && m > 0) return `${h}g ${m}p`;
+      if (h > 0) return `${h} giờ`;
+      return `${m} phút`;
+    };
+
+    const formatClock = (totalSeconds) => {
+      const hrs = Math.floor(totalSeconds / 3600);
+      const mins = Math.floor((totalSeconds % 3600) / 60);
+      const secs = totalSeconds % 60;
+      if (hrs > 0) {
+        return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+      }
+      return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+    };
+
+    // Phát hiện trùng khung giờ trong cùng một ngày
+    const detectTimeConflicts = (dayBlocks) => {
+      const conflicts = [];
+      const conflictingIds = new Set();
+      const sorted = [...dayBlocks].sort(
+        (a, b) => timeStrToMinutes(a.startTime) - timeStrToMinutes(b.startTime)
+      );
+      for (let i = 0; i < sorted.length; i++) {
+        for (let j = i + 1; j < sorted.length; j++) {
+          const a = sorted[i];
+          const b = sorted[j];
+          const sA = timeStrToMinutes(a.startTime);
+          const eA = timeStrToMinutes(a.endTime);
+          const sB = timeStrToMinutes(b.startTime);
+          const eB = timeStrToMinutes(b.endTime);
+          if (sA < eB && sB < eA) {
+            conflictingIds.add(a.id);
+            conflictingIds.add(b.id);
+            conflicts.push({
+              id: `${a.id}_${b.id}`,
+              date: a.date,
+              first: a,
+              second: b,
+              overlapStart: minutesToTimeStr(Math.max(sA, sB)),
+              overlapEnd: minutesToTimeStr(Math.min(eA, eB))
+            });
+          }
+        }
+      }
+      return { conflicts, conflictingIds };
+    };
+
+    // Thuật toán chia cột song song cho các khối bị chồng lấn trên Lưới Tuần
+    const layoutOverlappingBlocks = (dayBlocks) => {
+      const sorted = [...dayBlocks].sort((a, b) => {
+        const diff = timeStrToMinutes(a.startTime) - timeStrToMinutes(b.startTime);
+        if (diff !== 0) return diff;
+        return timeStrToMinutes(b.endTime) - timeStrToMinutes(a.endTime);
+      });
+
+      const clusters = [];
+      let currentCluster = [];
+      let clusterEnd = -1;
+
+      sorted.forEach((blk) => {
+        const s = timeStrToMinutes(blk.startTime);
+        const e = timeStrToMinutes(blk.endTime);
+        if (currentCluster.length === 0 || s < clusterEnd) {
+          currentCluster.push(blk);
+          clusterEnd = Math.max(clusterEnd, e);
+        } else {
+          clusters.push(currentCluster);
+          currentCluster = [blk];
+          clusterEnd = e;
+        }
+      });
+      if (currentCluster.length > 0) clusters.push(currentCluster);
+
+      const positioned = [];
+      clusters.forEach((cluster) => {
+        const cols = [];
+        cluster.forEach((blk) => {
+          const s = timeStrToMinutes(blk.startTime);
+          let placedCol = -1;
+          for (let c = 0; c < cols.length; c++) {
+            const lastInCol = cols[c][cols[c].length - 1];
+            if (timeStrToMinutes(lastInCol.endTime) <= s) {
+              placedCol = c;
+              break;
+            }
+          }
+          if (placedCol === -1) {
+            cols.push([blk]);
+            placedCol = cols.length - 1;
+          } else {
+            cols[placedCol].push(blk);
+          }
+          positioned.push({ block: blk, colIndex: placedCol, _clusterCols: cols });
+        });
+      });
+
+      return positioned.map((p) => ({
+        block: p.block,
+        colIndex: p.colIndex,
+        totalCols: p._clusterCols.length
+      }));
+    };
+
+    const getInitialSampleBlocks = () => {
+      const today = getTodayDateStr();
+      const mon = getMondayOfWeek(today);
+      return [
+        {
+          id: "blk_sample_1",
+          title: "Kinh tế vi mô ứng dụng",
+          date: mon,
+          startTime: "07:00",
+          endTime: "10:30",
+          tagId: "tag_study",
+          priority: "high",
+          notes: "Giảng đường A — chuẩn bị bài tập chương 4.",
+          completed: false
+        },
+        {
+          id: "blk_sample_2",
+          title: "Họp Ban Nhân sự Đoàn Khoa",
+          date: today,
+          startTime: "14:00",
+          endTime: "15:30",
+          tagId: "tag_union",
+          priority: "medium",
+          notes: "Phân công lịch trực sự kiện & danh sách cộng tác viên.",
+          completed: false
+        },
+        {
+          id: "blk_sample_3",
+          title: "Đánh cầu lông rèn luyện thể lực",
+          date: today,
+          startTime: "17:30",
+          endTime: "19:00",
+          tagId: "tag_sport",
+          priority: "low",
+          notes: "Luyện di chuyển bộ chân & cầu cao sâu.",
+          completed: false
+        }
+      ];
+    };
+
+    const INITIAL_SAMPLE_TODOS = [
+      { id: "todo_1", title: "Tổng hợp dữ liệu bài nghiên cứu NCKH", tagId: "tag_research", priority: "high", completed: false },
+      { id: "todo_2", title: "Cập nhật danh mục sản phẩm & mã vạch", tagId: "tag_business", priority: "medium", completed: false },
+      { id: "todo_3", title: "Luyện 1 bài đọc IELTS Reading", tagId: "tag_study", priority: "low", completed: true }
+    ];
+
+    /* ============================================================================
+       MODULE 4: XUẤT DỮ LIỆU (.ICS iCalendar, .CSV UTF-8 BOM, .JSON)
+       ============================================================================ */
+    const escapeICS = (text = "") =>
+      String(text)
+        .replace(/\\/g, "\\\\")
+        .replace(/;/g, "\\;")
+        .replace(/,/g, "\\,")
+        .replace(/\r?\n/g, "\\n");
+
+    const formatICSDateTime = (dateStr, timeStr) => {
+      const d = (dateStr || getTodayDateStr()).replace(/-/g, "");
+      const t = (timeStr || "08:00").replace(/:/g, "") + "00";
+      return `${d}T${t}`;
+    };
+
+    const exportBlocksToICS = (blocks, tagMap, plannerName) => {
+      const nowUtc = new Date().toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
+      const lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        `PRODID:-//${escapeICS(plannerName)}//BamboPlan Calendar//VI`,
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH",
+        "X-WR-CALNAME:" + escapeICS(plannerName),
+        "X-WR-TIMEZONE:Asia/Ho_Chi_Minh"
+      ];
+
+      blocks.forEach((b) => {
+        const tagName = tagMap[b.tagId]?.name || "Khác";
+        const statusText = b.completed ? "[Hoàn thành] " : "";
+        lines.push("BEGIN:VEVENT");
+        lines.push(`UID:${b.id}@bamboplan.app`);
+        lines.push(`DTSTAMP:${nowUtc}`);
+        lines.push(`DTSTART;TZID=Asia/Ho_Chi_Minh:${formatICSDateTime(b.date, b.startTime)}`);
+        lines.push(`DTEND;TZID=Asia/Ho_Chi_Minh:${formatICSDateTime(b.date, b.endTime)}`);
+        lines.push(`SUMMARY:${escapeICS(statusText + b.title)}`);
+        lines.push(`DESCRIPTION:${escapeICS((b.notes || "") + ` (Danh mục: ${tagName})`)}`);
+        lines.push(`CATEGORIES:${escapeICS(tagName)}`);
+        lines.push(`STATUS:${b.completed ? "COMPLETED" : "CONFIRMED"}`);
+        lines.push("END:VEVENT");
+      });
+
+      lines.push("END:VCALENDAR");
+      const blob = new Blob([lines.join("\r\n")], { type: "text/calendar;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${plannerName.replace(/\s+/g, "_")}_Schedule_${getTodayDateStr()}.ics`;
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+
+    const exportBlocksToCSV = (blocks, tagMap, plannerName) => {
+      const headers = [
+        "Ngày",
+        "Bắt đầu",
+        "Kết thúc",
+        "Thời lượng (Phút)",
+        "Tên công việc",
+        "Danh mục",
+        "Độ ưu tiên",
+        "Trạng thái",
+        "Ghi chú"
+      ];
+      const rows = [...blocks]
+        .sort((a, b) => (a.date + a.startTime).localeCompare(b.date + b.startTime))
+        .map((b) => [
+          b.date,
+          b.startTime,
+          b.endTime,
+          getBlockDurationMinutes(b.startTime, b.endTime),
+          `"${(b.title || "").replace(/"/g, '""')}"`,
+          `"${(tagMap[b.tagId]?.name || "Khác").replace(/"/g, '""')}"`,
+          b.priority === "high" ? "Cao" : b.priority === "low" ? "Thấp" : "Trung bình",
+          b.completed ? "Đã xong" : "Chưa xong",
+          `"${(b.notes || "").replace(/"/g, '""')}"`
+        ]);
+      const csvContent = "\uFEFF" + [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${plannerName.replace(/\s+/g, "_")}_Timesheet_${getTodayDateStr()}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+
+    /* ============================================================================
+       MODULE 5: BỘ TỔNG HỢP ÂM THANH LOFI & AMBIENT (WEB AUDIO API THUẦN)
+       ============================================================================ */
+    const playNotificationSound = (type = "complete") => {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        if (type === "complete") {
+          const notes = [523.25, 659.25, 783.99, 1046.5];
+          notes.forEach((freq, idx) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = "sine";
+            osc.frequency.setValueAtTime(freq, ctx.currentTime + idx * 0.13);
+            gain.gain.setValueAtTime(0.001, ctx.currentTime + idx * 0.13);
+            gain.gain.exponentialRampToValueAtTime(0.16, ctx.currentTime + idx * 0.13 + 0.03);
+            gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + idx * 0.13 + 0.55);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(ctx.currentTime + idx * 0.13);
+            osc.stop(ctx.currentTime + idx * 0.13 + 0.6);
+          });
+        } else {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(460, ctx.currentTime);
+          gain.gain.setValueAtTime(0.06, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.05);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.05);
+        }
+      } catch (e) {
+        console.warn("Web Audio không khả dụng:", e);
+      }
+    };
+
+    class LofiAmbientEngine {
+      constructor() {
+        this.ctx = null;
+        this.nodes = {};
+        this.lofiTimer = null;
+        this.chordIdx = 0;
+        this.lofiGain = null;
+      }
+
+      ensureContext() {
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          this.ctx = new AudioCtx();
+        }
+        if (this.ctx.state === "suspended") {
+          this.ctx.resume();
+        }
+        return this.ctx;
+      }
+
+      createNoiseBuffer(type) {
+        const ctx = this.ensureContext();
+        const bufferSize = ctx.sampleRate * 3;
+        const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+        const output = buffer.getChannelData(0);
+
+        if (type === "brown") {
+          let lastOut = 0.0;
+          for (let i = 0; i < bufferSize; i++) {
+            const white = Math.random() * 2 - 1;
+            output[i] = (lastOut + 0.02 * white) / 1.02;
+            lastOut = output[i];
+            output[i] *= 3.2;
+          }
+        } else if (type === "pink") {
+          let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+          for (let i = 0; i < bufferSize; i++) {
+            const white = Math.random() * 2 - 1;
+            b0 = 0.99886 * b0 + white * 0.0555179;
+            b1 = 0.99332 * b1 + white * 0.0750759;
+            b2 = 0.96900 * b2 + white * 0.1538520;
+            b3 = 0.86650 * b3 + white * 0.3104856;
+            b4 = 0.55000 * b4 + white * 0.5329522;
+            b5 = -0.7616 * b5 - white * 0.0168980;
+            output[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.04;
+            b6 = white * 0.115926;
+          }
+        } else {
+          // Tiếng lửa tí tách nhẹ
+          for (let i = 0; i < bufferSize; i++) {
+            const r = Math.random();
+            output[i] = r > 0.997 ? (Math.random() * 2 - 1) * 0.55 : (Math.random() * 2 - 1) * 0.02;
+          }
+        }
+        return buffer;
+      }
+
+      setAmbientChannel(channel, volume) {
+        if (volume <= 0.005) {
+          if (this.nodes[channel]) {
+            try { this.nodes[channel].source.stop(); } catch {}
+            delete this.nodes[channel];
+          }
+          return;
+        }
+
+        const ctx = this.ensureContext();
+        if (!this.nodes[channel]) {
+          const source = ctx.createBufferSource();
+          const filter = ctx.createBiquadFilter();
+          const gain = ctx.createGain();
+
+          if (channel === "rain") {
+            source.buffer = this.createNoiseBuffer("pink");
+            filter.type = "bandpass";
+            filter.frequency.value = 1100;
+            filter.Q.value = 0.7;
+          } else if (channel === "cafe") {
+            source.buffer = this.createNoiseBuffer("brown");
+            filter.type = "lowpass";
+            filter.frequency.value = 380;
+          } else if (channel === "wind") {
+            source.buffer = this.createNoiseBuffer("pink");
+            filter.type = "lowpass";
+            filter.frequency.value = 460;
+          } else if (channel === "fire") {
+            source.buffer = this.createNoiseBuffer("crackle");
+            filter.type = "highpass";
+            filter.frequency.value = 600;
+          }
+
+          source.loop = true;
+          gain.gain.value = volume * 0.45;
+          source.connect(filter);
+          filter.connect(gain);
+          gain.connect(ctx.destination);
+          source.start();
+          this.nodes[channel] = { source, filter, gain };
+        } else {
+          this.nodes[channel].gain.gain.setTargetAtTime(volume * 0.45, ctx.currentTime, 0.1);
+        }
+      }
+
+      startLofiSynth(volume = 0.5) {
+        this.stopLofiSynth();
+        const ctx = this.ensureContext();
+        this.lofiGain = ctx.createGain();
+        this.lofiGain.gain.value = volume * 0.28;
+
+        const masterFilter = ctx.createBiquadFilter();
+        masterFilter.type = "lowpass";
+        masterFilter.frequency.value = 950;
+        this.lofiGain.connect(masterFilter);
+        masterFilter.connect(ctx.destination);
+
+        // Vòng hợp âm Lofi ấm áp: Fmaj7 -> Em7 -> Dm7 -> Cmaj7
+        const chords = [
+          [174.61, 220.0, 261.63, 329.63],
+          [164.81, 196.0, 246.94, 293.66],
+          [146.83, 174.61, 220.0, 261.63],
+          [130.81, 196.0, 246.94, 329.63]
+        ];
+
+        const playChord = () => {
+          if (!this.ctx || !this.lofiGain) return;
+          const now = this.ctx.currentTime;
+          const chord = chords[this.chordIdx % chords.length];
+          this.chordIdx++;
+
+          chord.forEach((freq, i) => {
+            const osc = this.ctx.createOscillator();
+            const g = this.ctx.createGain();
+            osc.type = i === 0 ? "sine" : "triangle";
+            // Thêm độ lệch tần số nhẹ kiểu băng đĩa cũ (detune)
+            osc.frequency.setValueAtTime(freq, now);
+            osc.detune.setValueAtTime((Math.random() - 0.5) * 10, now);
+
+            g.gain.setValueAtTime(0.001, now);
+            g.gain.linearRampToValueAtTime(0.22 / chord.length, now + 0.18 + i * 0.04);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 2.75);
+
+            osc.connect(g);
+            g.connect(this.lofiGain);
+            osc.start(now + i * 0.03);
+            osc.stop(now + 2.85);
+          });
+
+          // Nhịp trống mềm Lofi (Kick nhẹ ở nhịp 1 và 3)
+          [0, 1.4].forEach((offset) => {
+            const kick = this.ctx.createOscillator();
+            const kg = this.ctx.createGain();
+            kick.type = "sine";
+            kick.frequency.setValueAtTime(110, now + offset);
+            kick.frequency.exponentialRampToValueAtTime(42, now + offset + 0.12);
+            kg.gain.setValueAtTime(0.25, now + offset);
+            kg.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.22);
+            kick.connect(kg);
+            kg.connect(this.lofiGain);
+            kick.start(now + offset);
+            kick.stop(now + offset + 0.25);
+          });
+        };
+
+        playChord();
+        this.lofiTimer = setInterval(playChord, 2800);
+      }
+
+      updateLofiVolume(volume) {
+        if (this.lofiGain && this.ctx) {
+          this.lofiGain.gain.setTargetAtTime(volume * 0.28, this.ctx.currentTime, 0.08);
+        }
+      }
+
+      stopLofiSynth() {
+        if (this.lofiTimer) {
+          clearInterval(this.lofiTimer);
+          this.lofiTimer = null;
+        }
+      }
+
+      stopAll() {
+        this.stopLofiSynth();
+        Object.keys(this.nodes).forEach((ch) => {
+          try { this.nodes[ch].source.stop(); } catch {}
+          delete this.nodes[ch];
+        });
+      }
+    }
+
+    const audioEngine = new LofiAmbientEngine();
+
+    /* ============================================================================
+       MODULE 6: CÁC COMPONENT CON CHUYÊN BIỆT
+       ============================================================================ */
+
+    // 6.1: LƯỚI THỜI GIAN BIỂU TUẦN (WEEKLY TIME-GRID CALENDAR — GMT+7)
+    function WeeklyTimeGrid({
+      blocks,
+      tags,
+      tagMap,
+      weekStartStr,
+      setWeekStartStr,
+      onClickEmptySlot,
+      onClickBlock,
+      onToggleComplete,
+      onOpenBulkModal,
+      searchQuery,
+      setSearchQuery,
+      filterTagId,
+      setFilterTagId
+    }) {
+      const START_HOUR = 6;  // 06:00
+      const END_HOUR = 23;   // 23:00 (hiển thị đến 24:00)
+      const HOUR_HEIGHT = 60; // 1 phút = 1px
+      const HOURS = Array.from({ length: END_HOUR - START_HOUR + 1 }, (_, i) => START_HOUR + i);
+      const todayStr = getTodayDateStr();
+
+      // Đường chỉ báo giờ hiện tại theo thời gian thực
+      const [nowMinutes, setNowMinutes] = useState(() => {
+        const n = new Date();
+        return n.getHours() * 60 + n.getMinutes();
+      });
+
+      useEffect(() => {
+        const t = setInterval(() => {
+          const n = new Date();
+          setNowMinutes(n.getHours() * 60 + n.getMinutes());
+        }, 30000);
+        return () => clearInterval(t);
+      }, []);
+
+      const weekDays = useMemo(() => {
+        return Array.from({ length: 7 }, (_, i) => {
+          const dStr = addDaysToDateStr(weekStartStr, i);
+          const meta = WEEKDAYS_META[i];
+          return {
+            dateStr: dStr,
+            short: meta.short,
+            full: meta.full,
+            displayDate: formatShortVNDate(dStr),
+            isToday: dStr === todayStr
+          };
+        });
+      }, [weekStartStr, todayStr]);
+
+      // Lọc công việc trong tuần theo tìm kiếm & danh mục
+      const weekDateSet = useMemo(() => new Set(weekDays.map((d) => d.dateStr)), [weekDays]);
+
+      const filteredWeekBlocks = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        return blocks.filter((b) => {
+          if (!weekDateSet.has(b.date)) return false;
+          if (filterTagId !== "all" && b.tagId !== filterTagId) return false;
+          if (q && !(b.title || "").toLowerCase().includes(q) && !(b.notes || "").toLowerCase().includes(q)) {
+            return false;
+          }
+          return true;
+        });
+      }, [blocks, weekDateSet, filterTagId, searchQuery]);
+
+      // Tính toán xung đột giờ trên toàn tuần đang xem
+      const weekConflictsInfo = useMemo(() => {
+        const allConflicts = [];
+        const conflictingIds = new Set();
+        weekDays.forEach((day) => {
+          const dayBlks = filteredWeekBlocks.filter((b) => b.date === day.dateStr);
+          const { conflicts, conflictingIds: cIds } = detectTimeConflicts(dayBlks);
+          conflicts.forEach((c) => allConflicts.push(c));
+          cIds.forEach((id) => conflictingIds.add(id));
+        });
+        return { allConflicts, conflictingIds };
+      }, [filteredWeekBlocks, weekDays]);
+
+      const shiftWeek = (weeks) => setWeekStartStr(addDaysToDateStr(weekStartStr, weeks * 7));
+
+      const formatHourLabel = (h) => {
+        if (h === 12) return "12 PM";
+        if (h > 12) return `${h - 12} PM`;
+        return `${h} AM`;
+      };
+
+      const nowLineTop = nowMinutes - START_HOUR * 60;
+
+      return (
+        <div className="bento-card rounded-2xl p-3 md:p-4 flex flex-col gap-3 shadow-sm">
+          {/* Thanh điều hướng tuần + Bộ lọc nhanh + Nút tạo lịch lặp */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b bento-border">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center bento-subtle rounded-xl p-0.5">
+                <button
+                  onClick={() => shiftWeek(-1)}
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold hover:opacity-80"
+                  title="Tuần trước"
+                >
+                  ◀
+                </button>
+                <button
+                  onClick={() => setWeekStartStr(getMondayOfWeek(getTodayDateStr()))}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold accent-text"
+                >
+                  Tuần này
+                </button>
+                <button
+                  onClick={() => shiftWeek(1)}
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold hover:opacity-80"
+                  title="Tuần sau"
+                >
+                  ▶
+                </button>
+              </div>
+
+              <div className="text-xs md:text-sm font-bold">
+                {formatShortVNDate(weekDays[0].dateStr)} — {formatShortVNDate(weekDays[6].dateStr)}
+                <span className="ml-2 text-[11px] font-mono font-normal text-muted">(GMT+07)</span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Tìm môn học / công việc..."
+                className="px-3 py-1.5 text-xs rounded-xl bento-subtle border bento-border accent-ring w-44 md:w-52"
+              />
+              <button
+                onClick={onOpenBulkModal}
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold accent-bg shadow-sm transition flex items-center gap-1.5"
+              >
+                <span>+ Lịch lặp nhiều tuần</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Thanh lọc nhanh theo danh mục (Tag Pills) */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+            <button
+              onClick={() => setFilterTagId("all")}
+              className={`px-2.5 py-1 rounded-full text-xs font-medium shrink-0 border transition ${
+                filterTagId === "all" ? "accent-bg border-transparent" : "bento-subtle bento-border text-muted"
+              }`}
+            >
+              Tất cả ({blocks.filter((b) => weekDateSet.has(b.date)).length})
+            </button>
+            {tags.map((t) => {
+              const count = blocks.filter((b) => weekDateSet.has(b.date) && b.tagId === t.id).length;
+              const active = filterTagId === t.id;
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => setFilterTagId(active ? "all" : t.id)}
+                  className={`px-2.5 py-1 rounded-full text-xs font-medium shrink-0 border flex items-center gap-1.5 transition ${
+                    active ? "ring-2 ring-offset-1 ring-offset-transparent" : "bento-subtle bento-border opacity-85 hover:opacity-100"
+                  }`}
+                  style={
+                    active
+                      ? { backgroundColor: t.color, color: "#fff", borderColor: t.color }
+                      : {}
+                  }
+                >
+                  <span
+                    className="w-2 h-2 rounded-full"
+                    style={{ backgroundColor: active ? "#fff" : t.color }}
+                  />
+                  <span>{t.name}</span>
+                  <span className="text-[10px] opacity-75">({count})</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Cảnh báo trùng lịch trong tuần */}
+          {weekConflictsInfo.allConflicts.length > 0 && (
+            <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs flex flex-col gap-1">
+              <div className="font-bold">
+                ⚠️ Phát hiện {weekConflictsInfo.allConflicts.length} xung đột trùng khung giờ trong tuần này:
+              </div>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px]">
+                {weekConflictsInfo.allConflicts.slice(0, 4).map((c) => (
+                  <span key={c.id}>
+                    • <b>{formatShortVNDate(c.date)}</b>: "{c.first.title}" & "{c.second.title}" ({c.overlapStart}–{c.overlapEnd})
+                  </span>
+                ))}
+                {weekConflictsInfo.allConflicts.length > 4 && (
+                  <span>...và {weekConflictsInfo.allConflicts.length - 4} xung đột khác.</span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Bảng Lưới Thời Gian Biểu 7 Cột Ngày x Trục Giờ Dọc */}
+          <div className="overflow-x-auto overflow-y-auto max-h-[68vh] rounded-xl border bento-border">
+            <div className="min-w-[820px]">
+              {/* Header 7 ngày (Sticky) */}
+              <div className="grid grid-cols-[64px_repeat(7,1fr)] sticky top-0 z-20 bento-card border-b bento-border">
+                <div className="p-2 text-[10px] font-mono text-muted flex flex-col items-center justify-center border-r bento-border">
+                  <span>GMT+7</span>
+                </div>
+                {weekDays.map((day) => {
+                  const dayCount = filteredWeekBlocks.filter((b) => b.date === day.dateStr).length;
+                  return (
+                    <div
+                      key={day.dateStr}
+                      className={`p-2 text-center border-r last:border-r-0 bento-border transition ${
+                        day.isToday ? "accent-soft" : ""
+                      }`}
+                    >
+                      <div className={`text-[11px] font-semibold uppercase ${day.isToday ? "accent-text" : "text-muted"}`}>
+                        {day.short}
+                      </div>
+                      <div className="flex items-center justify-center gap-1.5 mt-0.5">
+                        <span
+                          className={`text-sm font-bold px-2 py-0.5 rounded-full ${
+                            day.isToday ? "accent-bg" : ""
+                          }`}
+                        >
+                          {day.displayDate}
+                        </span>
+                        {dayCount > 0 && (
+                          <span className="text-[10px] font-mono text-muted">{dayCount}</span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Thân lưới giờ */}
+              <div
+                className="grid grid-cols-[64px_repeat(7,1fr)] relative"
+                style={{ height: `${HOURS.length * HOUR_HEIGHT}px` }}
+              >
+                {/* Cột trục giờ bên trái */}
+                <div className="border-r bento-border relative select-none">
+                  {HOURS.map((h, idx) => (
+                    <div
+                      key={h}
+                      style={{ height: `${HOUR_HEIGHT}px` }}
+                      className="pr-2 pt-1 text-right font-mono text-[10px] text-muted border-b bento-border/40"
+                    >
+                      <div>{String(h).padStart(2, "0")}:00</div>
+                      <div className="text-[9px] opacity-65">{formatHourLabel(h)}</div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* 7 cột ngày */}
+                {weekDays.map((day) => {
+                  const dayBlocks = filteredWeekBlocks.filter((b) => b.date === day.dateStr);
+                  const laidOut = layoutOverlappingBlocks(dayBlocks);
+
+                  return (
+                    <div
+                      key={day.dateStr}
+                      className={`relative border-r last:border-r-0 bento-border ${
+                        day.isToday ? "bg-indigo-500/[0.03]" : ""
+                      }`}
+                    >
+                      {/* Các ô giờ trống có thể bấm để thêm nhanh đúng khung giờ */}
+                      {HOURS.map((h) => (
+                        <div
+                          key={h}
+                          onClick={() => onClickEmptySlot(day.dateStr, h)}
+                          style={{ height: `${HOUR_HEIGHT}px` }}
+                          className="border-b border-dashed bento-border/50 hover:bg-indigo-500/10 cursor-pointer transition group relative"
+                          title={`Bấm để thêm việc ngày ${day.displayDate} lúc ${String(h).padStart(2, "0")}:00`}
+                        >
+                          <span className="opacity-0 group-hover:opacity-100 absolute right-1 top-1 text-[9px] font-mono accent-text pointer-events-none">
+                            + {String(h).padStart(2, "0")}:00
+                          </span>
+                        </div>
+                      ))}
+
+                      {/* Đường kẻ đỏ chỉ báo giờ hiện tại (nếu là hôm nay) */}
+                      {day.isToday && nowLineTop >= 0 && nowLineTop <= HOURS.length * HOUR_HEIGHT && (
+                        <div
+                          style={{ top: `${nowLineTop}px` }}
+                          className="absolute left-0 right-0 z-10 pointer-events-none flex items-center"
+                        >
+                          <span className="w-2 h-2 rounded-full bg-rose-500 -ml-1 shadow" />
+                          <div className="flex-1 h-[2px] bg-rose-500/85" />
+                        </div>
+                      )}
+
+                      {/* Render các khối công việc (Blocks) đúng vị trí & tỷ lệ thời lượng */}
+                      {laidOut.map(({ block, colIndex, totalCols }) => {
+                        const startMins = timeStrToMinutes(block.startTime);
+                        const endMins = timeStrToMinutes(block.endTime);
+                        const gridStartMins = START_HOUR * 60;
+                        const gridEndMins = (END_HOUR + 1) * 60;
+
+                        const clampedStart = Math.max(gridStartMins, Math.min(gridEndMins - 20, startMins));
+                        const clampedEnd = Math.max(clampedStart + 24, Math.min(gridEndMins, endMins));
+
+                        const topPx = clampedStart - gridStartMins;
+                        const heightPx = Math.max(26, clampedEnd - clampedStart - 2);
+                        const widthPct = 100 / totalCols;
+                        const leftPct = colIndex * widthPct;
+
+                        const tag = tagMap[block.tagId] || { name: "Khác", color: "#6366f1" };
+                        const isConflict = weekConflictsInfo.conflictingIds.has(block.id);
+
+                        return (
+                          <div
+                            key={block.id}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onClickBlock(block);
+                            }}
+                            style={{
+                              top: `${topPx}px`,
+                              height: `${heightPx}px`,
+                              left: `calc(${leftPct}% + 2px)`,
+                              width: `calc(${widthPct}% - 4px)`,
+                              backgroundColor: block.completed ? `${tag.color}22` : `${tag.color}30`,
+                              borderLeftColor: tag.color
+                            }}
+                            className={`absolute z-10 rounded-lg border-l-[3.5px] px-1.5 py-1 overflow-hidden cursor-pointer transition hover:brightness-110 hover:z-20 shadow-sm flex flex-col justify-between ${
+                              isConflict
+                                ? "ring-2 ring-rose-500"
+                                : "border border-white/10"
+                            } ${block.completed ? "opacity-60" : ""}`}
+                            title={`${block.title} (${block.startTime}–${block.endTime}) • Bấm để thao tác`}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-start justify-between gap-1">
+                                <span
+                                  className={`text-[11px] font-bold leading-tight line-clamp-2 ${
+                                    block.completed ? "line-through" : ""
+                                  }`}
+                                >
+                                  {block.title}
+                                </span>
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onToggleComplete(block.id);
+                                  }}
+                                  className="shrink-0 w-3.5 h-3.5 rounded border border-current flex items-center justify-center text-[9px] opacity-80 hover:opacity-100"
+                                  title={block.completed ? "Đánh dấu chưa xong" : "Đánh dấu hoàn thành"}
+                                >
+                                  {block.completed ? "✓" : ""}
+                                </button>
+                              </div>
+                              {heightPx >= 38 && (
+                                <div className="text-[10px] font-mono opacity-85 mt-0.5 truncate">
+                                  {block.startTime}–{block.endTime}
+                                </div>
+                              )}
+                            </div>
+
+                            {heightPx >= 62 && (
+                              <div className="flex items-center justify-between gap-1 mt-0.5">
+                                <span
+                                  className="text-[9px] font-semibold truncate px-1 rounded"
+                                  style={{ backgroundColor: `${tag.color}35` }}
+                                >
+                                  {tag.name}
+                                </span>
+                                {isConflict && (
+                                  <span className="text-[9px] font-bold bg-rose-500 text-white px-1 rounded">
+                                    Trùng
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <p className="text-[11px] text-muted">
+            💡 Mẹo: Bấm vào <b>ô giờ trống</b> để thêm việc nhanh đúng khung giờ đó • Bấm vào <b>khối màu</b> để đổi trạng thái hoàn thành, chỉnh sửa hoặc xóa.
+          </p>
+        </div>
+      );
+    }
+
+    // 6.2: TIỆN ÍCH TẠO LỊCH LẶP HÀNG LOẠT NHIỀU TUẦN (BULK MULTI-WEEK SCHEDULER)
+    function BulkSchedulerForm({ tags, existingBlocks, onBulkCreate, onClose, isModal = false }) {
+      const [title, setTitle] = useState("");
+      const [tagId, setTagId] = useState(tags[0]?.id || "tag_study");
+      const [priority, setPriority] = useState("high");
+      const [startTime, setStartTime] = useState("07:00");
+      const [endTime, setEndTime] = useState("11:00");
+      const [selectedDays, setSelectedDays] = useState([1]); // Mặc định Thứ 2
+      const [startDate, setStartDate] = useState(getTodayDateStr());
+      const [weeksCount, setWeeksCount] = useState(5);
+      const [notes, setNotes] = useState("");
+
+      const toggleWeekday = (jsDay) => {
+        setSelectedDays((prev) =>
+          prev.includes(jsDay) ? prev.filter((d) => d !== jsDay) : [...prev, jsDay]
+        );
+      };
+
+      // Tính trước toàn bộ các buổi sẽ sinh ra + kiểm tra trùng với lịch hiện có
+      const previewSessions = useMemo(() => {
+        if (!startDate || selectedDays.length === 0 || weeksCount < 1) return [];
+        const totalDays = Math.min(26, Math.max(1, Number(weeksCount))) * 7;
+        const sessions = [];
+        for (let offset = 0; offset < totalDays; offset++) {
+          const dStr = addDaysToDateStr(startDate, offset);
+          const jsDay = parseLocalDate(dStr).getDay();
+          if (selectedDays.includes(jsDay)) {
+            const sNew = timeStrToMinutes(startTime);
+            const eNew = timeStrToMinutes(endTime);
+            const hasConflict = existingBlocks.some((b) => {
+              if (b.date !== dStr) return false;
+              const sOld = timeStrToMinutes(b.startTime);
+              const eOld = timeStrToMinutes(b.endTime);
+              return sNew < eOld && sOld < eNew;
+            });
+            sessions.push({ date: dStr, jsDay, hasConflict });
+          }
+        }
+        return sessions;
+      }, [startDate, selectedDays, weeksCount, startTime, endTime, existingBlocks]);
+
+      const conflictCount = useMemo(
+        () => previewSessions.filter((s) => s.hasConflict).length,
+        [previewSessions]
+      );
+
+      const handleSubmit = (e) => {
+        e.preventDefault();
+        if (!title.trim()) return;
+        if (timeStrToMinutes(endTime) <= timeStrToMinutes(startTime)) {
+          alert("Giờ kết thúc phải lớn hơn giờ bắt đầu!");
+          return;
+        }
+        if (previewSessions.length === 0) {
+          alert("Vui lòng chọn ít nhất một thứ trong tuần!");
+          return;
+        }
+
+        const newBlocks = previewSessions.map((s, idx) => ({
+          id: generateId("blk_bulk_" + idx),
+          title: title.trim(),
+          date: s.date,
+          startTime,
+          endTime,
+          tagId,
+          priority,
+          notes: notes.trim(),
+          completed: false
+        }));
+
+        onBulkCreate(newBlocks);
+        setTitle("");
+        setNotes("");
+        if (onClose) onClose();
+      };
+
+      return (
+        <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
+          <div>
+            <label className="text-xs font-semibold text-muted block mb-1">
+              Tên môn học / hoạt động lặp lại *
+            </label>
+            <input
+              type="text"
+              required
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="VD: Luật doanh nghiệp, Kinh tế chính trị, Tập cầu lông..."
+              className="w-full px-3 py-2 text-sm rounded-xl bento-subtle border bento-border accent-ring"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label className="text-xs font-semibold text-muted block mb-1">Danh mục</label>
+              <select
+                value={tagId}
+                onChange={(e) => setTagId(e.target.value)}
+                className="w-full px-3 py-2 text-xs rounded-xl bento-subtle border bento-border accent-ring"
+              >
+                {tags.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-muted block mb-1">Độ ưu tiên</label>
+              <select
+                value={priority}
+                onChange={(e) => setPriority(e.target.value)}
+                className="w-full px-3 py-2 text-xs rounded-xl bento-subtle border bento-border accent-ring"
+              >
+                {PRIORITIES.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div>
+              <label className="text-xs font-semibold text-muted block mb-1">Bắt đầu</label>
+              <input
+                type="time"
+                value={startTime}
+                onChange={(e) => setStartTime(e.target.value)}
+                className="w-full px-2.5 py-2 text-xs rounded-xl bento-subtle border bento-border accent-ring"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-muted block mb-1">Kết thúc</label>
+              <input
+                type="time"
+                value={endTime}
+                onChange={(e) => setEndTime(e.target.value)}
+                className="w-full px-2.5 py-2 text-xs rounded-xl bento-subtle border bento-border accent-ring"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-muted block mb-1">Ngày bắt đầu</label>
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="w-full px-2.5 py-2 text-xs rounded-xl bento-subtle border bento-border accent-ring"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-muted block mb-1">Số tuần lặp</label>
+              <input
+                type="number"
+                min="1"
+                max="26"
+                value={weeksCount}
+                onChange={(e) => setWeeksCount(Math.max(1, Math.min(26, Number(e.target.value) || 1)))}
+                className="w-full px-2.5 py-2 text-xs rounded-xl bento-subtle border bento-border accent-ring font-mono font-bold"
+              />
+            </div>
+          </div>
+
+          {/* Chọn nhiều thứ trong tuần */}
+          <div>
+            <label className="text-xs font-semibold text-muted block mb-1.5">
+              Chọn các thứ lặp lại trong tuần
+            </label>
+            <div className="grid grid-cols-7 gap-1.5">
+              {WEEKDAYS_META.map((w) => {
+                const active = selectedDays.includes(w.jsDay);
+                return (
+                  <button
+                    type="button"
+                    key={w.jsDay}
+                    onClick={() => toggleWeekday(w.jsDay)}
+                    className={`py-2 rounded-xl text-xs font-bold border transition ${
+                      active
+                        ? "accent-bg border-transparent shadow-sm"
+                        : "bento-subtle bento-border text-muted hover:opacity-80"
+                    }`}
+                  >
+                    {w.short}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <label className="text-xs font-semibold text-muted block mb-1">Ghi chú (phòng học, giảng viên...)</label>
+            <input
+              type="text"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="VD: Phòng B1.204, mang theo giáo trình..."
+              className="w-full px-3 py-2 text-xs rounded-xl bento-subtle border bento-border accent-ring"
+            />
+          </div>
+
+          {/* Khung Xem trước số buổi sẽ tạo */}
+          <div className="p-3 rounded-xl bento-subtle border bento-border flex flex-col gap-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold">
+                Xem trước: sẽ tạo <span className="accent-text font-mono text-sm">{previewSessions.length}</span> buổi
+              </span>
+              <span className="font-mono text-[11px] text-muted">
+                {startTime} – {endTime} ({formatDurationVi(getBlockDurationMinutes(startTime, endTime))}/buổi)
+              </span>
+            </div>
+            {conflictCount > 0 && (
+              <div className="text-[11px] text-rose-500 font-medium">
+                ⚠️ Có {conflictCount} buổi bị trùng giờ với lịch hiện có (sẽ được đánh dấu cảnh báo).
+              </div>
+            )}
+            <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto pt-1">
+              {previewSessions.slice(0, 20).map((s) => {
+                const wLabel = WEEKDAYS_META.find((w) => w.jsDay === s.jsDay)?.short;
+                return (
+                  <span
+                    key={s.date}
+                    className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                      s.hasConflict
+                        ? "bg-rose-500/15 text-rose-500 border-rose-500/30"
+                        : "bento-card bento-border"
+                    }`}
+                  >
+                    {wLabel} {formatShortVNDate(s.date)}
+                  </span>
+                );
+              })}
+              {previewSessions.length > 20 && (
+                <span className="text-[10px] text-muted px-1.5 py-0.5">
+                  +{previewSessions.length - 20} buổi nữa
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-1">
+            {isModal && onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 rounded-xl text-xs font-semibold bento-subtle"
+              >
+                Hủy
+              </button>
+            )}
+            <button
+              type="submit"
+              disabled={previewSessions.length === 0}
+              className="px-5 py-2.5 rounded-xl text-xs font-bold accent-bg disabled:opacity-40 shadow-sm transition"
+            >
+              ✓ Tạo {previewSessions.length} buổi & Đồng bộ ngay
+            </button>
+          </div>
+        </form>
+      );
+    }
+
+    // 6.3: PHÒNG ÂM THANH LOFI & AMBIENT (WEB AUDIO API + FILE NHẠC CÁ NHÂN)
+    function LofiStudioCard({
+      lofiPlaying,
+      toggleLofi,
+      lofiVol,
+      setLofiVol,
+      ambientVols,
+      updateAmbient,
+      customAudioUrl,
+      customAudioName,
+      onUploadAudio,
+      compact = false
+    }) {
+      const audioRef = useRef(null);
+      const ambientChannels = [
+        { id: "rain", label: "Mưa rơi", icon: "🌧" },
+        { id: "cafe", label: "Quán Cafe (Brown)", icon: "☕" },
+        { id: "wind", label: "Gió & Sóng", icon: "🍃" },
+        { id: "fire", label: "Lửa trại", icon: "🔥" }
+      ];
+
+      return (
+        <div className="bento-card rounded-2xl p-4 flex flex-col gap-3 shadow-sm">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted">
+                Lofi & Ambient Studio
+              </span>
+              <p className="text-[11px] text-muted">Tổng hợp Web Audio API — Chạy mượt không cần mạng</p>
+            </div>
+            <button
+              onClick={toggleLofi}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+                lofiPlaying ? "bg-emerald-600 hover:bg-emerald-500 text-white" : "accent-bg"
+              }`}
+            >
+              <span>{lofiPlaying ? "⏸ Đang phát Lofi" : "▶ Phát nhạc Lofi"}</span>
+            </button>
+          </div>
+
+          {/* Âm lượng bộ tổng hợp Lofi */}
+          <div className="flex items-center gap-3 bento-subtle px-3 py-2 rounded-xl">
+            <span className="text-xs font-medium shrink-0">🎹 Lofi Synth</span>
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              value={lofiVol}
+              onChange={(e) => setLofiVol(Number(e.target.value))}
+              className="flex-1 accent-indigo-500 cursor-pointer"
+            />
+            <span className="text-[11px] font-mono w-8 text-right">{Math.round(lofiVol * 100)}%</span>
+          </div>
+
+          {/* Mixer 4 kênh âm thanh nền */}
+          <div className={`grid ${compact ? "grid-cols-2" : "grid-cols-1 sm:grid-cols-2"} gap-2`}>
+            {ambientChannels.map((ch) => (
+              <div key={ch.id} className="bento-subtle rounded-xl px-3 py-2 flex flex-col gap-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium">
+                    {ch.icon} {ch.label}
+                  </span>
+                  <span className="font-mono text-[10px] text-muted">
+                    {Math.round((ambientVols[ch.id] || 0) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  value={ambientVols[ch.id] || 0}
+                  onChange={(e) => updateAmbient(ch.id, Number(e.target.value))}
+                  className="w-full accent-indigo-500 cursor-pointer"
+                />
+              </div>
+            ))}
+          </div>
+
+          {/* Tùy chọn phát thêm file MP3 cá nhân từ máy */}
+          {!compact && (
+            <div className="pt-2 border-t bento-border flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-muted">Nhạc cá nhân (MP3/WAV từ thiết bị)</span>
+                <label className="px-3 py-1 rounded-lg bento-subtle text-xs font-semibold cursor-pointer hover:opacity-80">
+                  + Chọn file nhạc
+                  <input type="file" accept="audio/*" onChange={onUploadAudio} className="hidden" />
+                </label>
+              </div>
+              {customAudioUrl && (
+                <div className="bento-subtle p-2.5 rounded-xl flex flex-col gap-1.5">
+                  <div className="text-xs font-medium truncate">🎵 {customAudioName}</div>
+                  <audio ref={audioRef} src={customAudioUrl} controls loop className="w-full h-8" />
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    /* ============================================================================
+       MODULE 7: COMPONENT CHÍNH (APP — BENTO GRID & 7 TAB CHỨC NĂNG)
+       ============================================================================ */
+    function App() {
+      // --- Khởi tạo state từ LocalStorage trước (mở tức thì không chờ mạng) ---
+      const cached = useMemo(() => safeReadLocalStorage(), []);
+
+      const [activeTab, setActiveTab] = useState("dashboard");
+      const [plannerName, setPlannerName] = useState(cached?.plannerName || "BamboPlan");
+      const [plannerSubtitle, setPlannerSubtitle] = useState(
+        cached?.plannerSubtitle || "Sổ kế hoạch & tối ưu hiệu suất cá nhân"
+      );
+      const [themeId, setThemeId] = useState(cached?.themeId || "midnight");
+      const [blocks, setBlocks] = useState(() =>
+        cached?.blocks ? normalizeArray(cached.blocks) : getInitialSampleBlocks()
+      );
+      const [todos, setTodos] = useState(() =>
+        cached?.todos ? normalizeArray(cached.todos) : INITIAL_SAMPLE_TODOS
+      );
+      const [tags, setTags] = useState(() =>
+        cached?.tags?.length ? normalizeArray(cached.tags) : DEFAULT_TAGS
+      );
+      const [dailyTargetHours, setDailyTargetHours] = useState(cached?.dailyTargetHours || 6);
+
+      // --- Điều hướng ngày / tuần & Tìm kiếm / Lọc ---
+      const [selectedDate, setSelectedDate] = useState(getTodayDateStr());
+      const [weekStartStr, setWeekStartStr] = useState(() => getMondayOfWeek(getTodayDateStr()));
+      const [searchQuery, setSearchQuery] = useState("");
+      const [filterTagId, setFilterTagId] = useState("all");
+      const [dailyViewMode, setDailyViewMode] = useState("timeline");
+      const [analyticsRange, setAnalyticsRange] = useState("week");
+
+      // --- Trạng thái đồng bộ Firebase Realtime Database ---
+      const [syncStatus, setSyncStatus] = useState("connecting"); // 'connecting' | 'synced' | 'offline' | 'error'
+      const [syncMessage, setSyncMessage] = useState("Đang kết nối Firebase...");
+      const [lastSyncTime, setLastSyncTime] = useState("");
+      const dbRef = useRef(null);
+      const isApplyingRemote = useRef(false);
+      const lastWrittenAtRef = useRef(0);
+
+      // --- Trạng thái Pomodoro & Stopwatch ---
+      const [timerMode, setTimerMode] = useState("pomodoro");
+      const [pomoPhase, setPomoPhase] = useState("focus");
+      const [isRunning, setIsRunning] = useState(false);
+      const [elapsedSeconds, setElapsedSeconds] = useState(0);
+      const [pomoSecondsLeft, setPomoSecondsLeft] = useState(25 * 60);
+      const [sessionStartTs, setSessionStartTs] = useState(null);
+      const [activeTaskTitle, setActiveTaskTitle] = useState("");
+      const [activeTaskTag, setActiveTaskTag] = useState(() => tags[0]?.id || "tag_study");
+      const [activeTaskPriority, setActiveTaskPriority] = useState("high");
+
+      // --- Trạng thái Lofi & Ambient ---
+      const [lofiPlaying, setLofiPlaying] = useState(false);
+      const [lofiVol, setLofiVol] = useState(0.5);
+      const [ambientVols, setAmbientVols] = useState({ rain: 0, cafe: 0, wind: 0, fire: 0 });
+      const [customAudioUrl, setCustomAudioUrl] = useState(null);
+      const [customAudioName, setCustomAudioName] = useState("");
+
+      // --- Modals ---
+      const [isBlockModalOpen, setIsBlockModalOpen] = useState(false);
+      const [editingBlock, setEditingBlock] = useState(null);
+      const [inspectingBlock, setInspectingBlock] = useState(null);
+      const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
+      const [toastMsg, setToastMsg] = useState("");
+
+      // --- Form Block ---
+      const [formTitle, setFormTitle] = useState("");
+      const [formDate, setFormDate] = useState(getTodayDateStr());
+      const [formStartTime, setFormStartTime] = useState("08:00");
+      const [formEndTime, setFormEndTime] = useState("09:30");
+      const [formTagId, setFormTagId] = useState(tags[0]?.id || "tag_study");
+      const [formPriority, setFormPriority] = useState("medium");
+      const [formNotes, setFormNotes] = useState("");
+
+      // --- Form To-do ---
+      const [newTodoTitle, setNewTodoTitle] = useState("");
+      const [newTodoTag, setNewTodoTag] = useState(tags[0]?.id || "tag_study");
+      const [newTodoPriority, setNewTodoPriority] = useState("medium");
+
+      // --- Form Quản lý Tag ---
+      const [tagFormId, setTagFormId] = useState(null);
+      const [tagFormName, setTagFormName] = useState("");
+      const [tagFormColor, setTagFormColor] = useState("#6366f1");
+
+      // Thông báo nổi ngắn gọn (Toast)
+      const showToast = useCallback((msg) => {
+        setToastMsg(msg);
+        setTimeout(() => {
+          setToastMsg((prev) => (prev === msg ? "" : prev));
+        }, 2800);
+      }, []);
+
+      /* ========================================================================
+         ÁP DỤNG 9 BẢNG MÀU AESTHETIC LÊN CSS VARIABLES & HTML CLASS
+         ======================================================================== */
+      const activeTheme = useMemo(
+        () => THEME_PALETTES.find((t) => t.id === themeId) || THEME_PALETTES[0],
+        [themeId]
+      );
+
+      useEffect(() => {
+        const root = document.documentElement;
+        if (activeTheme.mode === "dark") root.classList.add("dark");
+        else root.classList.remove("dark");
+
+        Object.entries(activeTheme.vars).forEach(([k, v]) => {
+          root.style.setProperty(k, v);
+        });
+      }, [activeTheme]);
+
+      /* ========================================================================
+         ĐỒNG BỘ 2 CHIỀU FIREBASE REALTIME DATABASE + LOCALSTORAGE DỰ PHÒNG
+         ======================================================================== */
+      const persistData = useCallback(
+        (overrides = {}) => {
+          const nowTs = Date.now();
+          const payload = {
+            plannerName: overrides.plannerName ?? plannerName,
+            plannerSubtitle: overrides.plannerSubtitle ?? plannerSubtitle,
+            themeId: overrides.themeId ?? themeId,
+            blocks: overrides.blocks ?? blocks,
+            todos: overrides.todos ?? todos,
+            tags: overrides.tags ?? tags,
+            dailyTargetHours: overrides.dailyTargetHours ?? dailyTargetHours,
+            updatedAt: nowTs,
+            lastModifiedBy: CLIENT_SESSION_ID
+          };
+
+          // 1. Luôn lưu ngay vào LocalStorage dự phòng
+          safeWriteLocalStorage(payload);
+
+          // 2. Đẩy song song lên Firebase Realtime Database (tránh lặp khi đang nhận remote)
+          if (dbRef.current && !isApplyingRemote.current) {
+            lastWrittenAtRef.current = nowTs;
+            dbRef.current
+              .set(payload)
+              .then(() => {
+                setSyncStatus("synced");
+                setSyncMessage("Đã đồng bộ Firebase");
+                setLastSyncTime(new Date().toLocaleTimeString("vi-VN"));
+              })
+              .catch((err) => {
+                console.error("Lỗi ghi Firebase:", err);
+                setSyncStatus("error");
+                setSyncMessage("Lỗi ghi Cloud (đã lưu máy): " + (err.code || err.message));
+              });
+          }
+        },
+        [plannerName, plannerSubtitle, themeId, blocks, todos, tags, dailyTargetHours]
+      );
+
+      useEffect(() => {
+        if (typeof firebase === "undefined") {
+          setSyncStatus("offline");
+          setSyncMessage("Chế độ Offline (LocalStorage)");
+          return;
+        }
+
+        let connectedRef = null;
+        let dataRef = null;
+
+        try {
+          const app = firebase.apps.length ? firebase.app() : firebase.initializeApp(firebaseConfig);
+          const db = firebase.database(app);
+          dataRef = db.ref(FIREBASE_DB_PATH);
+          dbRef.current = dataRef;
+
+          // Theo dõi trạng thái kết nối mạng tới Firebase
+          connectedRef = db.ref(".info/connected");
+          connectedRef.on("value", (snap) => {
+            if (snap.val() === true) {
+              setSyncStatus((prev) => (prev === "error" ? prev : "synced"));
+              setSyncMessage("Đã đồng bộ Firebase");
+            } else {
+              setSyncStatus((prev) => (prev === "error" ? prev : "offline"));
+              setSyncMessage("Đang Offline — Lưu LocalStorage");
+            }
+          });
+
+          // Lắng nghe thay đổi thời gian thực từ Cloud
+          const onRemoteValue = (snapshot) => {
+            const data = snapshot.val();
+            if (!data) {
+              // Node chưa có dữ liệu -> đẩy dữ liệu hiện tại lên khởi tạo
+              const initPayload = {
+                plannerName,
+                plannerSubtitle,
+                themeId,
+                blocks,
+                todos,
+                tags,
+                dailyTargetHours,
+                updatedAt: Date.now(),
+                lastModifiedBy: CLIENT_SESSION_ID
+              };
+              lastWrittenAtRef.current = initPayload.updatedAt;
+              dataRef.set(initPayload).catch(() => {});
+              safeWriteLocalStorage(initPayload);
+              setSyncStatus("synced");
+              setSyncMessage("Đã khởi tạo dữ liệu Cloud");
+              setLastSyncTime(new Date().toLocaleTimeString("vi-VN"));
+              return;
+            }
+
+            // Chặn vòng lặp vô hạn khi chính tab này vừa ghi lên
+            if (data.lastModifiedBy === CLIENT_SESSION_ID && data.updatedAt === lastWrittenAtRef.current) {
+              setSyncStatus("synced");
+              setLastSyncTime(new Date().toLocaleTimeString("vi-VN"));
+              return;
+            }
+
+            isApplyingRemote.current = true;
+            const nextBlocks = normalizeArray(data.blocks, []);
+            const nextTodos = normalizeArray(data.todos, []);
+            const nextTags = normalizeArray(data.tags, DEFAULT_TAGS);
+
+            if (data.plannerName) setPlannerName(data.plannerName);
+            if (data.plannerSubtitle) setPlannerSubtitle(data.plannerSubtitle);
+            if (data.themeId) setThemeId(data.themeId);
+            setBlocks(nextBlocks);
+            setTodos(nextTodos);
+            if (nextTags.length > 0) setTags(nextTags);
+            if (typeof data.dailyTargetHours === "number") setDailyTargetHours(data.dailyTargetHours);
+
+            safeWriteLocalStorage({
+              plannerName: data.plannerName || plannerName,
+              plannerSubtitle: data.plannerSubtitle || plannerSubtitle,
+              themeId: data.themeId || themeId,
+              blocks: nextBlocks,
+              todos: nextTodos,
+              tags: nextTags.length ? nextTags : DEFAULT_TAGS,
+              dailyTargetHours: data.dailyTargetHours ?? dailyTargetHours,
+              updatedAt: data.updatedAt || Date.now()
+            });
+
+            setSyncStatus("synced");
+            setSyncMessage("Đã đồng bộ Firebase");
+            setLastSyncTime(new Date().toLocaleTimeString("vi-VN"));
+
+            setTimeout(() => {
+              isApplyingRemote.current = false;
+            }, 80);
+          };
+
+          const onRemoteError = (err) => {
+            console.error("Firebase Realtime DB Error:", err);
+            setSyncStatus("error");
+            setSyncMessage("Không thể đọc Firebase (kiểm tra Rules) — Đang dùng LocalStorage");
+          };
+
+          dataRef.on("value", onRemoteValue, onRemoteError);
+
+          return () => {
+            if (dataRef) dataRef.off("value", onRemoteValue);
+            if (connectedRef) connectedRef.off("value");
+          };
+        } catch (err) {
+          console.error("Khởi tạo Firebase thất bại:", err);
+          setSyncStatus("error");
+          setSyncMessage("Lỗi khởi tạo Firebase — Đang dùng LocalStorage");
+        }
+      }, []);
+
+      /* ========================================================================
+         LOGIC LOFI & AMBIENT ENGINE
+         ======================================================================== */
+      const toggleLofi = () => {
+        if (lofiPlaying) {
+          audioEngine.stopLofiSynth();
+          setLofiPlaying(false);
+        } else {
+          audioEngine.startLofiSynth(lofiVol);
+          setLofiPlaying(true);
+        }
+      };
+
+      const handleLofiVolChange = (val) => {
+        setLofiVol(val);
+        audioEngine.updateLofiVolume(val);
+      };
+
+      const handleAmbientChange = (channel, val) => {
+        setAmbientVols((prev) => ({ ...prev, [channel]: val }));
+        audioEngine.setAmbientChannel(channel, val);
+      };
+
+      const handleUploadCustomAudio = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        if (customAudioUrl) URL.revokeObjectURL(customAudioUrl);
+        setCustomAudioUrl(URL.createObjectURL(file));
+        setCustomAudioName(file.name);
+        showToast("Đã nạp file nhạc: " + file.name);
+      };
+
+      useEffect(() => {
+        return () => audioEngine.stopAll();
+      }, []);
+
+      /* ========================================================================
+         LOGIC POMODORO & LIVE STOPWATCH
+         ======================================================================== */
+      const switchPomodoroPhase = (phase) => {
+        setIsRunning(false);
+        setPomoPhase(phase);
+        if (phase === "focus") setPomoSecondsLeft(25 * 60);
+        if (phase === "shortBreak") setPomoSecondsLeft(5 * 60);
+        if (phase === "longBreak") setPomoSecondsLeft(15 * 60);
+      };
+
+      const toggleTimer = useCallback(() => {
+        playNotificationSound("click");
+        setIsRunning((prev) => {
+          const next = !prev;
+          if (next && !sessionStartTs) setSessionStartTs(new Date());
+          return next;
+        });
+      }, [sessionStartTs]);
+
+      useEffect(() => {
+        if (!isRunning) return;
+        const interval = setInterval(() => {
+          setElapsedSeconds((prev) => prev + 1);
+          if (timerMode === "pomodoro") {
+            setPomoSecondsLeft((prev) => {
+              if (prev <= 1) {
+                playNotificationSound("complete");
+                setIsRunning(false);
+                if (pomoPhase === "focus") {
+                  setPomoPhase("shortBreak");
+                  return 5 * 60;
+                } else {
+                  setPomoPhase("focus");
+                  return 25 * 60;
+                }
+              }
+              return prev - 1;
+            });
+          }
+        }, 1000);
+        return () => clearInterval(interval);
+      }, [isRunning, timerMode, pomoPhase]);
+
+      const handleFinishLiveSession = () => {
+        if (elapsedSeconds < 10 && !sessionStartTs) {
+          showToast("Hãy chạy bộ đếm ít nhất 10 giây trước khi lưu!");
+          return;
+        }
+        const now = new Date();
+        const endMins = now.getHours() * 60 + now.getMinutes();
+        const durMins = Math.max(15, Math.round(elapsedSeconds / 60));
+        let startMins = endMins - durMins;
+        if (sessionStartTs) {
+          const recStart = sessionStartTs.getHours() * 60 + sessionStartTs.getMinutes();
+          if (endMins - recStart >= 5) startMins = recStart;
+        }
+        startMins = Math.max(0, startMins);
+        const finalEnd = Math.min(1439, Math.max(startMins + 15, endMins));
+
+        const newBlk = {
+          id: generateId("blk_timer"),
+          title: activeTaskTitle.trim() || (timerMode === "pomodoro" ? "Phiên tập trung Pomodoro" : "Phiên làm việc tập trung"),
+          date: getTodayDateStr(),
+          startTime: minutesToTimeStr(startMins),
+          endTime: minutesToTimeStr(finalEnd),
+          tagId: activeTaskTag || tags[0]?.id,
+          priority: activeTaskPriority,
+          notes: `Ghi nhận từ bộ đếm (${formatClock(elapsedSeconds)}).`,
+          completed: true
+        };
+
+        const nextBlocks = [...blocks, newBlk];
+        setBlocks(nextBlocks);
+        persistData({ blocks: nextBlocks });
+
+        setIsRunning(false);
+        setElapsedSeconds(0);
+        setSessionStartTs(null);
+        setActiveTaskTitle("");
+        if (timerMode === "pomodoro") setPomoSecondsLeft(pomoPhase === "focus" ? 25 * 60 : 5 * 60);
+        playNotificationSound("complete");
+        showToast("Đã lưu phiên làm việc vào lịch hôm nay!");
+      };
+
+      const handleResetTimer = () => {
+        setIsRunning(false);
+        setElapsedSeconds(0);
+        setSessionStartTs(null);
+        if (timerMode === "pomodoro") {
+          setPomoSecondsLeft(pomoPhase === "focus" ? 25 * 60 : pomoPhase === "shortBreak" ? 5 * 60 : 15 * 60);
+        }
+      };
+
+      /* ========================================================================
+         PHÍM TẮT (N: Thêm nhanh • Space: Chạy/Dừng đồng hồ • Esc: Đóng Modal)
+         ======================================================================== */
+      useEffect(() => {
+        const onKeyDown = (e) => {
+          const tag = document.activeElement?.tagName?.toLowerCase();
+          const typing = tag === "input" || tag === "textarea" || tag === "select";
+          if (e.key === "Escape") {
+            setIsBlockModalOpen(false);
+            setInspectingBlock(null);
+            setIsBulkModalOpen(false);
+            return;
+          }
+          if (typing) return;
+          if (e.key === "n" || e.key === "N") {
+            e.preventDefault();
+            openAddBlockModal(selectedDate, null);
+          } else if (e.code === "Space") {
+            e.preventDefault();
+            toggleTimer();
+          }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+      }, [toggleTimer, selectedDate]);
+
+      /* ========================================================================
+         CRUD CÔNG VIỆC (TIME BLOCKS), BULK CREATE, TO-DO & TAGS
+         ======================================================================== */
+      const openAddBlockModal = (dateStr = selectedDate, prefillHour = null) => {
+        setEditingBlock(null);
+        setFormTitle("");
+        setFormDate(dateStr || selectedDate);
+        if (prefillHour !== null) {
+          setFormStartTime(String(prefillHour).padStart(2, "0") + ":00");
+          setFormEndTime(String(Math.min(23, prefillHour + 1)).padStart(2, "0") + ":00");
+        } else {
+          setFormStartTime("08:00");
+          setFormEndTime("09:30");
+        }
+        setFormTagId(tags[0]?.id || "tag_study");
+        setFormPriority("medium");
+        setFormNotes("");
+        setIsBlockModalOpen(true);
+      };
+
+      const openEditBlockModal = (blk) => {
+        setInspectingBlock(null);
+        setEditingBlock(blk);
+        setFormTitle(blk.title);
+        setFormDate(blk.date);
+        setFormStartTime(blk.startTime);
+        setFormEndTime(blk.endTime);
+        setFormTagId(blk.tagId);
+        setFormPriority(blk.priority || "medium");
+        setFormNotes(blk.notes || "");
+        setIsBlockModalOpen(true);
+      };
+
+      const handleSaveBlock = (e) => {
+        e.preventDefault();
+        if (!formTitle.trim()) return;
+        if (timeStrToMinutes(formEndTime) <= timeStrToMinutes(formStartTime)) {
+          alert("Giờ kết thúc phải lớn hơn giờ bắt đầu!");
+          return;
+        }
+
+        let nextBlocks;
+        if (editingBlock) {
+          nextBlocks = blocks.map((b) =>
+            b.id === editingBlock.id
+              ? {
+                  ...b,
+                  title: formTitle.trim(),
+                  date: formDate,
+                  startTime: formStartTime,
+                  endTime: formEndTime,
+                  tagId: formTagId,
+                  priority: formPriority,
+                  notes: formNotes.trim()
+                }
+              : b
+          );
+          showToast("Đã cập nhật công việc!");
+        } else {
+          const newBlk = {
+            id: generateId("blk"),
+            title: formTitle.trim(),
+            date: formDate,
+            startTime: formStartTime,
+            endTime: formEndTime,
+            tagId: formTagId,
+            priority: formPriority,
+            notes: formNotes.trim(),
+            completed: false
+          };
+          nextBlocks = [...blocks, newBlk];
+          showToast("Đã thêm vào lịch trình!");
+        }
+
+        setBlocks(nextBlocks);
+        persistData({ blocks: nextBlocks });
+        setSelectedDate(formDate);
+        setIsBlockModalOpen(false);
+        setEditingBlock(null);
+      };
+
+      const handleToggleBlockComplete = (id) => {
+        const nextBlocks = blocks.map((b) =>
+          b.id === id ? { ...b, completed: !b.completed } : b
+        );
+        setBlocks(nextBlocks);
+        persistData({ blocks: nextBlocks });
+        if (inspectingBlock && inspectingBlock.id === id) {
+          setInspectingBlock((prev) => ({ ...prev, completed: !prev.completed }));
+        }
+      };
+
+      const handleDeleteBlock = (id) => {
+        const nextBlocks = blocks.filter((b) => b.id !== id);
+        setBlocks(nextBlocks);
+        persistData({ blocks: nextBlocks });
+        if (inspectingBlock && inspectingBlock.id === id) setInspectingBlock(null);
+        showToast("Đã xóa công việc!");
+      };
+
+      const handleBulkCreateBlocks = (newBulkBlocks) => {
+        const nextBlocks = [...blocks, ...newBulkBlocks];
+        setBlocks(nextBlocks);
+        persistData({ blocks: nextBlocks });
+        if (newBulkBlocks.length > 0) {
+          setWeekStartStr(getMondayOfWeek(newBulkBlocks[0].date));
+        }
+        showToast(`Đã tạo hàng loạt ${newBulkBlocks.length} buổi và đồng bộ!`);
+      };
+
+      // CRUD To-do Backlog
+      const handleAddTodo = (e) => {
+        e.preventDefault();
+        if (!newTodoTitle.trim()) return;
+        const item = {
+          id: generateId("todo"),
+          title: newTodoTitle.trim(),
+          tagId: newTodoTag || tags[0]?.id,
+          priority: newTodoPriority,
+          completed: false
+        };
+        const next = [item, ...todos];
+        setTodos(next);
+        persistData({ todos: next });
+        setNewTodoTitle("");
+      };
+
+      const handleToggleTodo = (id) => {
+        const next = todos.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t));
+        setTodos(next);
+        persistData({ todos: next });
+      };
+
+      const handleDeleteTodo = (id) => {
+        const next = todos.filter((t) => t.id !== id);
+        setTodos(next);
+        persistData({ todos: next });
+      };
+
+      const handleStartTodoInTimer = (todo) => {
+        setActiveTaskTitle(todo.title);
+        setActiveTaskTag(todo.tagId);
+        setActiveTaskPriority(todo.priority);
+        setSessionStartTs(new Date());
+        setElapsedSeconds(0);
+        setIsRunning(true);
+        setActiveTab("focus");
+        playNotificationSound("click");
+        showToast("Đang tập trung: " + todo.title);
+      };
+
+      // CRUD Tags
+      const handleSaveTag = (e) => {
+        e.preventDefault();
+        if (!tagFormName.trim()) return;
+        let nextTags;
+        if (tagFormId) {
+          nextTags = tags.map((t) =>
+            t.id === tagFormId ? { ...t, name: tagFormName.trim(), color: tagFormColor } : t
+          );
+        } else {
+          nextTags = [...tags, { id: generateId("tag"), name: tagFormName.trim(), color: tagFormColor }];
+        }
+        setTags(nextTags);
+        persistData({ tags: nextTags });
+        setTagFormId(null);
+        setTagFormName("");
+        setTagFormColor("#6366f1");
+        showToast("Đã lưu danh mục!");
+      };
+
+      const handleDeleteTag = (id) => {
+        if (tags.length <= 1) {
+          alert("Cần giữ lại ít nhất 1 danh mục!");
+          return;
+        }
+        const fallbackId = tags.find((t) => t.id !== id)?.id;
+        const nextTags = tags.filter((t) => t.id !== id);
+        const nextBlocks = blocks.map((b) => (b.tagId === id ? { ...b, tagId: fallbackId } : b));
+        setTags(nextTags);
+        setBlocks(nextBlocks);
+        persistData({ tags: nextTags, blocks: nextBlocks });
+      };
+
+      // Xuất / Nhập JSON
+      const handleExportJSON = () => {
+        const payload = {
+          app: "BamboPlan",
+          exportedAt: new Date().toISOString(),
+          plannerName,
+          plannerSubtitle,
+          themeId,
+          dailyTargetHours,
+          tags,
+          blocks,
+          todos
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${plannerName.replace(/\s+/g, "_")}_Backup_${getTodayDateStr()}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+      };
+
+      const handleImportJSON = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          try {
+            const parsed = JSON.parse(ev.target.result);
+            const nextBlocks = Array.isArray(parsed.blocks) ? parsed.blocks : blocks;
+            const nextTodos = Array.isArray(parsed.todos) ? parsed.todos : todos;
+            const nextTags = Array.isArray(parsed.tags) && parsed.tags.length ? parsed.tags : tags;
+            const nextName = parsed.plannerName || plannerName;
+            const nextSub = parsed.plannerSubtitle || plannerSubtitle;
+            const nextTheme = parsed.themeId || themeId;
+            const nextTarget = typeof parsed.dailyTargetHours === "number" ? parsed.dailyTargetHours : dailyTargetHours;
+
+            setBlocks(nextBlocks);
+            setTodos(nextTodos);
+            setTags(nextTags);
+            setPlannerName(nextName);
+            setPlannerSubtitle(nextSub);
+            setThemeId(nextTheme);
+            setDailyTargetHours(nextTarget);
+            persistData({
+              blocks: nextBlocks,
+              todos: nextTodos,
+              tags: nextTags,
+              plannerName: nextName,
+              plannerSubtitle: nextSub,
+              themeId: nextTheme,
+              dailyTargetHours: nextTarget
+            });
+            showToast("Nhập JSON thành công & đã đồng bộ!");
+          } catch (err) {
+            alert("File JSON không hợp lệ: " + err.message);
+          }
+        };
+        reader.readAsText(file);
+        e.target.value = "";
+      };
+
+      /* ========================================================================
+         DỮ LIỆU TÍNH TOÁN (MEMOIZED SELECTORS)
+         ======================================================================== */
+      const tagMap = useMemo(() => {
+        const m = {};
+        tags.forEach((t) => (m[t.id] = t));
+        return m;
+      }, [tags]);
+
+      const selectedDayBlocks = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        return blocks
+          .filter((b) => {
+            if (b.date !== selectedDate) return false;
+            if (filterTagId !== "all" && b.tagId !== filterTagId) return false;
+            if (q && !(b.title || "").toLowerCase().includes(q) && !(b.notes || "").toLowerCase().includes(q)) {
+              return false;
+            }
+            return true;
+          })
+          .sort((a, b) => timeStrToMinutes(a.startTime) - timeStrToMinutes(b.startTime));
+      }, [blocks, selectedDate, filterTagId, searchQuery]);
+
+      const todayBlocks = useMemo(() => {
+        const today = getTodayDateStr();
+        return blocks
+          .filter((b) => b.date === today)
+          .sort((a, b) => timeStrToMinutes(a.startTime) - timeStrToMinutes(b.startTime));
+      }, [blocks]);
+
+      const { conflicts: selectedDayConflicts, conflictingIds: selectedDayConflictIds } = useMemo(
+        () => detectTimeConflicts(selectedDayBlocks),
+        [selectedDayBlocks]
+      );
+
+      const { conflicts: todayConflicts } = useMemo(
+        () => detectTimeConflicts(todayBlocks),
+        [todayBlocks]
+      );
+
+      const totalTodayMinutes = useMemo(() => {
+        const blkMins = todayBlocks.reduce(
+          (acc, b) => acc + getBlockDurationMinutes(b.startTime, b.endTime),
+          0
+        );
+        return blkMins + Math.floor(elapsedSeconds / 60);
+      }, [todayBlocks, elapsedSeconds]);
+
+      const dailyProgressPercent = useMemo(() => {
+        const target = Math.max(1, dailyTargetHours * 60);
+        return Math.min(100, Math.round((totalTodayMinutes / target) * 100));
+      }, [totalTodayMinutes, dailyTargetHours]);
+
+      // Thống kê phân bổ thời gian (Ngày / 7 ngày / 30 ngày)
+      const analyticsData = useMemo(() => {
+        const endStr = selectedDate;
+        let startStr = endStr;
+        if (analyticsRange === "week") startStr = addDaysToDateStr(endStr, -6);
+        if (analyticsRange === "month") startStr = addDaysToDateStr(endStr, -29);
+
+        const ranged = blocks.filter((b) => b.date >= startStr && b.date <= endStr);
+        const byTag = {};
+        tags.forEach((t) => (byTag[t.id] = 0));
+
+        let totalMins = 0;
+        let completedCount = 0;
+        ranged.forEach((b) => {
+          const dur = getBlockDurationMinutes(b.startTime, b.endTime);
+          const tid = byTag[b.tagId] !== undefined ? b.tagId : tags[0]?.id;
+          byTag[tid] = (byTag[tid] || 0) + dur;
+          totalMins += dur;
+          if (b.completed) completedCount++;
+        });
+
+        const breakdown = tags
+          .map((t) => {
+            const mins = byTag[t.id] || 0;
+            const percent = totalMins > 0 ? Math.round((mins / totalMins) * 100) : 0;
+            return { ...t, minutes: mins, percent };
+          })
+          .filter((x) => x.minutes > 0)
+          .sort((a, b) => b.minutes - a.minutes);
+
+        // Cột thống kê 7 ngày trong tuần hiện tại
+        const weekDailyBars = Array.from({ length: 7 }, (_, i) => {
+          const dStr = addDaysToDateStr(weekStartStr, i);
+          const mins = blocks
+            .filter((b) => b.date === dStr)
+            .reduce((acc, b) => acc + getBlockDurationMinutes(b.startTime, b.endTime), 0);
+          return {
+            label: WEEKDAYS_META[i].short,
+            dateStr: dStr,
+            minutes: mins,
+            hours: Number((mins / 60).toFixed(1))
+          };
+        });
+
+        return {
+          totalMins,
+          totalCount: ranged.length,
+          completedCount,
+          completionRate: ranged.length ? Math.round((completedCount / ranged.length) * 100) : 0,
+          breakdown,
+          weekDailyBars
+        };
+      }, [blocks, tags, analyticsRange, selectedDate, weekStartStr]);
+
+      /* ========================================================================
+         RENDER COMPONENT BỘ ĐẾM FOCUS (TÁI SỬ DỤNG Ở TAB TỔNG QUAN & TAB FOCUS)
+         ======================================================================== */
+      const renderFocusTimerCard = () => (
+        <div className="bento-card rounded-2xl p-4 flex flex-col gap-3 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wider text-muted">
+              Đồng hồ tập trung
+            </span>
+            <div className="flex bento-subtle p-0.5 rounded-lg text-xs">
+              <button
+                onClick={() => {
+                  setIsRunning(false);
+                  setTimerMode("pomodoro");
+                }}
+                className={`px-2.5 py-1 rounded-md font-semibold transition ${
+                  timerMode === "pomodoro" ? "accent-bg shadow-sm" : "text-muted"
+                }`}
+              >
+                Pomodoro
+              </button>
+              <button
+                onClick={() => {
+                  setIsRunning(false);
+                  setTimerMode("stopwatch");
+                }}
+                className={`px-2.5 py-1 rounded-md font-semibold transition ${
+                  timerMode === "stopwatch" ? "accent-bg shadow-sm" : "text-muted"
+                }`}
+              >
+                Đếm giờ
+              </button>
+            </div>
+          </div>
+
+          {timerMode === "pomodoro" && (
+            <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+              {[
+                { id: "focus", label: "Tập trung 25p" },
+                { id: "shortBreak", label: "Nghỉ 5p" },
+                { id: "longBreak", label: "Nghỉ dài 15p" }
+              ].map((ph) => (
+                <button
+                  key={ph.id}
+                  onClick={() => switchPomodoroPhase(ph.id)}
+                  className={`py-1.5 rounded-lg font-semibold transition ${
+                    pomoPhase === ph.id ? "accent-soft" : "bento-subtle text-muted"
+                  }`}
+                >
+                  {ph.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="py-4 px-3 rounded-2xl bento-subtle border bento-border text-center">
+            <div className="font-mono text-4xl font-bold tracking-tight">
+              {timerMode === "pomodoro" ? formatClock(pomoSecondsLeft) : formatClock(elapsedSeconds)}
+            </div>
+            <div className="text-[11px] text-muted mt-1.5 flex items-center justify-center gap-2">
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  isRunning ? "bg-emerald-500 animate-ping" : "bg-zinc-400"
+                }`}
+              />
+              <span>
+                {isRunning
+                  ? `Đang ghi nhận (${formatClock(elapsedSeconds)})`
+                  : "Nhấn Space để Bắt đầu / Tạm dừng"}
+              </span>
+            </div>
+          </div>
+
+          <input
+            type="text"
+            value={activeTaskTitle}
+            onChange={(e) => setActiveTaskTitle(e.target.value)}
+            placeholder="Bạn đang tập trung làm việc gì?"
+            className="w-full px-3 py-2 text-xs rounded-xl bento-subtle border bento-border accent-ring"
+          />
+
+          <div className="grid grid-cols-2 gap-2">
+            <select
+              value={activeTaskTag}
+              onChange={(e) => setActiveTaskTag(e.target.value)}
+              className="px-2.5 py-1.5 text-xs rounded-xl bento-subtle border bento-border outline-none"
+            >
+              {tags.map((t) => (
+                <option key={t.id} value={t.id}>
+                  ● {t.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={activeTaskPriority}
+              onChange={(e) => setActiveTaskPriority(e.target.value)}
+              className="px-2.5 py-1.5 text-xs rounded-xl bento-subtle border bento-border outline-none"
+            >
+              {PRIORITIES.map((p) => (
+                <option key={p.id} value={p.id}>
+                  Ưu tiên: {p.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-12 gap-2">
+            <button
+              onClick={toggleTimer}
+              className={`col-span-6 py-2.5 rounded-xl font-bold text-xs text-white transition ${
+                isRunning ? "bg-amber-500 hover:bg-amber-600" : "accent-bg"
+              }`}
+            >
+              {isRunning ? "⏸ Tạm dừng" : "▶ Bắt đầu"}
+            </button>
+            <button
+              onClick={handleFinishLiveSession}
+              className="col-span-4 py-2.5 rounded-xl font-bold text-xs bg-emerald-600 hover:bg-emerald-500 text-white transition"
+              title="Lưu phiên đếm vào lịch hôm nay"
+            >
+              ✓ Lưu lịch
+            </button>
+            <button
+              onClick={handleResetTimer}
+              className="col-span-2 py-2.5 rounded-xl font-bold text-xs bento-subtle hover:opacity-80 transition"
+              title="Đặt lại"
+            >
+              ↺
+            </button>
+          </div>
+        </div>
+      );
+
+      /* ========================================================================
+         RENDER GIAO DIỆN CHÍNH
+         ======================================================================== */
+      return (
+        <div className="min-h-screen flex flex-col p-2.5 sm:p-4 md:p-5 max-w-[1640px] mx-auto gap-3.5">
+          {/* ==================== HEADER & THANH 7 TAB CHỨC NĂNG ==================== */}
+          <header className="bento-card rounded-2xl px-3.5 py-3 flex flex-col gap-3 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              {/* Thương hiệu & Tên sổ kế hoạch cá nhân hóa */}
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl accent-bg flex items-center justify-center font-extrabold text-base shadow-md shrink-0">
+                  🎋
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h1 className="font-extrabold text-base md:text-lg tracking-tight truncate">
+                      {plannerName}
+                    </h1>
+                    {/* Chỉ báo trạng thái đồng bộ Firebase Realtime Database */}
+                    <span
+                      title={lastSyncTime ? `Cập nhật lúc ${lastSyncTime}` : syncMessage}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bento-subtle border bento-border"
+                    >
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          syncStatus === "synced"
+                            ? "bg-emerald-500"
+                            : syncStatus === "connecting"
+                            ? "bg-amber-400 animate-ping"
+                            : syncStatus === "offline"
+                            ? "bg-zinc-400"
+                            : "bg-rose-500"
+                        }`}
+                      />
+                      <span className="truncate max-w-[160px] sm:max-w-none">{syncMessage}</span>
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-muted truncate">{plannerSubtitle}</p>
+                </div>
+              </div>
+
+              {/* Nhóm nút thao tác nhanh trên Header */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  onClick={() => openAddBlockModal(selectedDate, null)}
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold accent-bg shadow-sm transition"
+                  title="Phím tắt: N"
+                >
+                  + Thêm việc
+                </button>
+                <button
+                  onClick={() => setIsBulkModalOpen(true)}
+                  className="px-3 py-1.5 rounded-xl text-xs font-semibold bento-subtle border bento-border hover:opacity-85 transition"
+                >
+                  📅 Lịch lặp
+                </button>
+                <button
+                  onClick={() => exportBlocksToICS(blocks, tagMap, plannerName)}
+                  className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bento-subtle border bento-border hover:opacity-85 transition hidden sm:inline-flex"
+                  title="Xuất file lịch .ics cho Google Calendar / Apple Calendar"
+                >
+                  .ICS
+                </button>
+                <button
+                  onClick={() => exportBlocksToCSV(blocks, tagMap, plannerName)}
+                  className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bento-subtle border bento-border hover:opacity-85 transition hidden sm:inline-flex"
+                  title="Xuất bảng chấm công .csv (UTF-8 BOM)"
+                >
+                  .CSV
+                </button>
+                <button
+                  onClick={toggleLofi}
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition ${
+                    lofiPlaying
+                      ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40"
+                      : "bento-subtle bento-border text-muted"
+                  }`}
+                  title="Bật / Tắt nhanh nhạc nền Lofi"
+                >
+                  {lofiPlaying ? "🔊 Lofi" : "🔇 Lofi"}
+                </button>
+              </div>
+            </div>
+
+            {/* 7 Tab điều hướng (cuộn ngang mượt trên điện thoại) */}
+            <nav className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 border-t bento-border">
+              {NAV_TABS.map((tab) => {
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`px-3 py-2 rounded-xl text-xs font-semibold shrink-0 flex items-center gap-1.5 transition ${
+                      active
+                        ? "accent-bg shadow-sm"
+                        : "bento-subtle text-muted hover:opacity-90"
+                    }`}
+                  >
+                    <span>{tab.icon}</span>
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          </header>
+
+          {/* ==================== NỘI DUNG 7 TAB CHỨC NĂNG ==================== */}
+          <main className="flex-1 flex flex-col gap-4">
+            {/* ---------- TAB 1: TỔNG QUAN BENTO-GRID ---------- */}
+            {activeTab === "dashboard" && (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                {/* Cột Trái (4/12): Focus Timer + Mục tiêu ngày */}
+                <div className="lg:col-span-4 flex flex-col gap-4">
+                  {renderFocusTimerCard()}
+
+                  {/* Mục tiêu ngày */}
+                  <div className="bento-card rounded-2xl p-4 flex flex-col gap-2.5 shadow-sm">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold uppercase tracking-wider text-muted">
+                        Mục tiêu hôm nay
+                      </span>
+                      <div className="flex items-center gap-1 text-xs">
+                        <input
+                          type="number"
+                          min="1"
+                          max="18"
+                          step="0.5"
+                          value={dailyTargetHours}
+                          onChange={(e) => {
+                            const v = Math.max(1, Math.min(18, Number(e.target.value) || 6));
+                            setDailyTargetHours(v);
+                            persistData({ dailyTargetHours: v });
+                          }}
+                          className="w-12 px-1.5 py-0.5 text-center font-bold rounded bento-subtle border bento-border outline-none"
+                        />
+                        <span className="text-muted">giờ</span>
+                      </div>
+                    </div>
+                    <div className="flex items-baseline justify-between">
+                      <div>
+                        <span className="text-2xl font-extrabold accent-text">
+                          {formatDurationVi(totalTodayMinutes)}
+                        </span>
+                        <span className="text-xs text-muted ml-1.5">/ {dailyTargetHours} giờ</span>
+                      </div>
+                      <span className="font-mono text-sm font-bold text-emerald-500">
+                        {dailyProgressPercent}%
+                      </span>
+                    </div>
+                    <div className="w-full h-2.5 bento-subtle rounded-full overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all duration-500 accent-bg"
+                        style={{ width: `${dailyProgressPercent}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Cột Giữa (4/12): Lịch trình hôm nay & Cảnh báo trùng giờ */}
+                <div className="lg:col-span-4 flex flex-col gap-4">
+                  <div className="bento-card rounded-2xl p-4 flex flex-col gap-3 shadow-sm flex-1">
+                    <div className="flex items-center justify-between border-b bento-border pb-2.5">
+                      <div>
+                        <h2 className="font-bold text-sm">Lịch trình hôm nay ({formatShortVNDate(getTodayDateStr())})</h2>
+                        <p className="text-[11px] text-muted">{todayBlocks.length} hoạt động đã lên lịch</p>
+                      </div>
+                      <button
+                        onClick={() => setActiveTab("weekly")}
+                        className="text-xs font-semibold accent-text hover:underline"
+                      >
+                        Mở Lịch Tuần →
+                      </button>
+                    </div>
+
+                    {todayConflicts.length > 0 && (
+                      <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs">
+                        <b>⚠️ Trùng khung giờ hôm nay ({todayConflicts.length}):</b>{" "}
+                        {todayConflicts[0].first.title} & {todayConflicts[0].second.title} (
+                        {todayConflicts[0].overlapStart}–{todayConflicts[0].overlapEnd})
+                      </div>
+                    )}
+
+                    <div className="flex-1 overflow-y-auto flex flex-col gap-2 max-h-[380px] pr-1">
+                      {todayBlocks.length === 0 ? (
+                        <div className="py-10 text-center text-xs text-muted flex flex-col items-center gap-2">
+                          <span>Hôm nay chưa có hoạt động nào.</span>
+                          <button
+                            onClick={() => openAddBlockModal(getTodayDateStr(), null)}
+                            className="px-3 py-1.5 rounded-xl accent-bg font-semibold"
+                          >
+                            + Lên lịch ngay
+                          </button>
+                        </div>
+                      ) : (
+                        todayBlocks.map((blk) => {
+                          const tag = tagMap[blk.tagId] || { name: "Khác", color: "#6366f1" };
+                          return (
+                            <div
+                              key={blk.id}
+                              onClick={() => setInspectingBlock(blk)}
+                              style={{ borderLeftColor: tag.color }}
+                              className={`p-3 rounded-xl bento-subtle border-l-4 cursor-pointer hover:opacity-95 transition flex items-start justify-between gap-2 ${
+                                blk.completed ? "opacity-55" : ""
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2 text-[11px] font-mono text-muted">
+                                  <span>{blk.startTime} – {blk.endTime}</span>
+                                  <span style={{ color: tag.color }} className="font-sans font-semibold">
+                                    ● {tag.name}
+                                  </span>
+                                </div>
+                                <div className={`text-xs font-bold mt-0.5 truncate ${blk.completed ? "line-through" : ""}`}>
+                                  {blk.title}
+                                </div>
+                              </div>
+                              <input
+                                type="checkbox"
+                                checked={!!blk.completed}
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={() => handleToggleBlockComplete(blk.id)}
+                                className="mt-1 cursor-pointer accent-indigo-500"
+                              />
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Cột Phải (4/12): Lofi Mini + To-do Backlog nhanh */}
+                <div className="lg:col-span-4 flex flex-col gap-4">
+                  <LofiStudioCard
+                    compact
+                    lofiPlaying={lofiPlaying}
+                    toggleLofi={toggleLofi}
+                    lofiVol={lofiVol}
+                    setLofiVol={handleLofiVolChange}
+                    ambientVols={ambientVols}
+                    updateAmbient={handleAmbientChange}
+                    customAudioUrl={customAudioUrl}
+                    customAudioName={customAudioName}
+                    onUploadAudio={handleUploadCustomAudio}
+                  />
+
+                  <div className="bento-card rounded-2xl p-4 flex flex-col gap-2.5 shadow-sm flex-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold uppercase tracking-wider text-muted">
+                        Việc cần làm ({todos.filter((t) => !t.completed).length})
+                      </span>
+                      <button
+                        onClick={() => setActiveTab("backlog")}
+                        className="text-xs font-semibold accent-text hover:underline"
+                      >
+                        Xem tất cả →
+                      </button>
+                    </div>
+                    <form onSubmit={handleAddTodo} className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={newTodoTitle}
+                        onChange={(e) => setNewTodoTitle(e.target.value)}
+                        placeholder="Ghi nhanh việc cần làm..."
+                        className="flex-1 px-3 py-1.5 text-xs rounded-xl bento-subtle border bento-border accent-ring"
+                      />
+                      <button type="submit" className="px-3 py-1.5 rounded-xl accent-bg text-xs font-bold">
+                        +
+                      </button>
+                    </form>
+                    <div className="flex flex-col gap-1.5 overflow-y-auto max-h-[200px]">
+                      {todos.slice(0, 6).map((t) => {
+                        const tag = tagMap[t.tagId] || { name: "Khác", color: "#6366f1" };
+                        return (
+                          <div
+                            key={t.id}
+                            className={`px-2.5 py-2 rounded-xl bento-subtle flex items-center justify-between gap-2 ${
+                              t.completed ? "opacity-50" : ""
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={!!t.completed}
+                                onChange={() => handleToggleTodo(t.id)}
+                                className="cursor-pointer"
+                              />
+                              <span className={`text-xs truncate ${t.completed ? "line-through" : ""}`}>
+                                {t.title}
+                              </span>
+                            </div>
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: tag.color }}
+                              title={tag.name}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ---------- TAB 2: LỊCH TUẦN (WEEKLY TIME-GRID CALENDAR) ---------- */}
+            {activeTab === "weekly" && (
+              <WeeklyTimeGrid
+                blocks={blocks}
+                tags={tags}
+                tagMap={tagMap}
+                weekStartStr={weekStartStr}
+                setWeekStartStr={setWeekStartStr}
+                onClickEmptySlot={(dStr, hour) => openAddBlockModal(dStr, hour)}
+                onClickBlock={(blk) => setInspectingBlock(blk)}
+                onToggleComplete={handleToggleBlockComplete}
+                onOpenBulkModal={() => setIsBulkModalOpen(true)}
+                searchQuery={searchQuery}
+                setSearchQuery={setSearchQuery}
+                filterTagId={filterTagId}
+                setFilterTagId={setFilterTagId}
+              />
+            )}
+
+            {/* ---------- TAB 3: TIMELINE 24 GIỜ (CHI TIẾT THEO NGÀY) ---------- */}
+            {activeTab === "daily" && (
+              <div className="bento-card rounded-2xl p-4 flex flex-col gap-3 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b bento-border">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      onClick={() => setSelectedDate(addDaysToDateStr(selectedDate, -1))}
+                      className="px-2.5 py-1.5 rounded-lg bento-subtle text-xs font-bold"
+                    >
+                      ◀
+                    </button>
+                    <input
+                      type="date"
+                      value={selectedDate}
+                      onChange={(e) => setSelectedDate(e.target.value)}
+                      className="px-3 py-1.5 rounded-lg bento-subtle border bento-border text-xs font-bold"
+                    />
+                    <button
+                      onClick={() => setSelectedDate(addDaysToDateStr(selectedDate, 1))}
+                      className="px-2.5 py-1.5 rounded-lg bento-subtle text-xs font-bold"
+                    >
+                      ▶
+                    </button>
+                    {selectedDate !== getTodayDateStr() && (
+                      <button
+                        onClick={() => setSelectedDate(getTodayDateStr())}
+                        className="px-2.5 py-1.5 rounded-lg text-xs font-semibold accent-soft"
+                      >
+                        Hôm nay
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Tìm việc trong ngày..."
+                      className="px-3 py-1.5 text-xs rounded-xl bento-subtle border bento-border accent-ring w-40 sm:w-52"
+                    />
+                    <div className="flex bento-subtle p-0.5 rounded-lg text-xs">
+                      <button
+                        onClick={() => setDailyViewMode("timeline")}
+                        className={`px-2.5 py-1 rounded-md font-semibold ${
+                          dailyViewMode === "timeline" ? "accent-bg" : "text-muted"
+                        }`}
+                      >
+                        24 Giờ
+                      </button>
+                      <button
+                        onClick={() => setDailyViewMode("list")}
+                        className={`px-2.5 py-1 rounded-md font-semibold ${
+                          dailyViewMode === "list" ? "accent-bg" : "text-muted"
+                        }`}
+                      >
+                        Danh sách ({selectedDayBlocks.length})
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {selectedDayConflicts.length > 0 && (
+                  <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs flex flex-col gap-1">
+                    <div className="font-bold">⚠️ Cảnh báo trùng khung giờ ({selectedDayConflicts.length}):</div>
+                    {selectedDayConflicts.map((c) => (
+                      <div key={c.id} className="text-[11px]">
+                        • <b>{c.first.title}</b> ({c.first.startTime}–{c.first.endTime}) chồng lấn với{" "}
+                        <b>{c.second.title}</b> ({c.second.startTime}–{c.second.endTime}) đoạn{" "}
+                        <span className="font-mono underline">{c.overlapStart}–{c.overlapEnd}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {dailyViewMode === "timeline" ? (
+                  <div className="overflow-y-auto max-h-[65vh] pr-1 flex flex-col divide-y bento-border/50">
+                    {Array.from({ length: 24 }, (_, hour) => {
+                      const hourStr = String(hour).padStart(2, "0") + ":00";
+                      const blks = selectedDayBlocks.filter(
+                        (b) => Math.floor(timeStrToMinutes(b.startTime) / 60) === hour
+                      );
+                      return (
+                        <div key={hour} className="group min-h-[52px] flex items-start gap-3 py-1.5 px-1">
+                          <button
+                            onClick={() => openAddBlockModal(selectedDate, hour)}
+                            className="w-12 text-right font-mono text-[11px] text-muted group-hover:accent-text pt-1 shrink-0"
+                          >
+                            {hourStr}
+                          </button>
+                          <div className="flex-1 flex flex-col gap-1.5">
+                            {blks.length === 0 ? (
+                              <div
+                                onClick={() => openAddBlockModal(selectedDate, hour)}
+                                className="h-9 rounded-lg border border-dashed border-transparent group-hover:border-current/25 flex items-center px-3 text-[11px] text-transparent group-hover:text-muted cursor-pointer transition"
+                              >
+                                + Thêm công việc lúc {hourStr}
+                              </div>
+                            ) : (
+                              blks.map((blk) => {
+                                const tag = tagMap[blk.tagId] || { name: "Khác", color: "#6366f1" };
+                                const isConf = selectedDayConflictIds.has(blk.id);
+                                return (
+                                  <div
+                                    key={blk.id}
+                                    onClick={() => setInspectingBlock(blk)}
+                                    style={{ borderLeftColor: tag.color, backgroundColor: `${tag.color}18` }}
+                                    className={`rounded-xl border-l-4 p-2.5 cursor-pointer flex items-start justify-between gap-2 ${
+                                      isConf ? "ring-2 ring-rose-500" : "border bento-border"
+                                    } ${blk.completed ? "opacity-60" : ""}`}
+                                  >
+                                    <div>
+                                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                        <span className="font-mono font-bold">
+                                          {blk.startTime} – {blk.endTime}
+                                        </span>
+                                        <span className="px-1.5 py-0.5 rounded bento-subtle text-[10px]">
+                                          {formatDurationVi(getBlockDurationMinutes(blk.startTime, blk.endTime))}
+                                        </span>
+                                        <span style={{ color: tag.color }} className="font-bold">
+                                          ● {tag.name}
+                                        </span>
+                                        {isConf && (
+                                          <span className="px-1.5 py-0.5 rounded bg-rose-500 text-white text-[10px] font-bold">
+                                            Trùng giờ
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className={`font-bold text-sm mt-1 ${blk.completed ? "line-through" : ""}`}>
+                                        {blk.title}
+                                      </div>
+                                      {blk.notes && <p className="text-xs text-muted mt-0.5">{blk.notes}</p>}
+                                    </div>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      <button
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleToggleBlockComplete(blk.id);
+                                        }}
+                                        className="px-2 py-1 rounded-lg bento-subtle text-xs"
+                                      >
+                                        {blk.completed ? "✓" : "○"}
+                                      </button>
+                                      <button
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          openEditBlockModal(blk);
+                                        }}
+                                        className="px-2 py-1 rounded-lg bento-subtle text-xs"
+                                      >
+                                        ✎
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2 max-h-[65vh] overflow-y-auto">
+                    {selectedDayBlocks.length === 0 ? (
+                      <div className="py-12 text-center text-xs text-muted">
+                        Không có công việc nào trong ngày {formatShortVNDate(selectedDate)}.
+                      </div>
+                    ) : (
+                      selectedDayBlocks.map((blk) => {
+                        const tag = tagMap[blk.tagId] || { name: "Khác", color: "#6366f1" };
+                        return (
+                          <div
+                            key={blk.id}
+                            className="p-3 rounded-xl bento-subtle border bento-border flex items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={!!blk.completed}
+                                onChange={() => handleToggleBlockComplete(blk.id)}
+                                className="cursor-pointer"
+                              />
+                              <div className="w-1.5 h-9 rounded-full shrink-0" style={{ backgroundColor: tag.color }} />
+                              <div className="min-w-0">
+                                <div className="text-xs font-mono text-muted">
+                                  {blk.startTime} – {blk.endTime} •{" "}
+                                  <span style={{ color: tag.color }} className="font-sans font-semibold">
+                                    {tag.name}
+                                  </span>
+                                </div>
+                                <div className={`font-bold text-sm truncate ${blk.completed ? "line-through opacity-60" : ""}`}>
+                                  {blk.title}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                onClick={() => openEditBlockModal(blk)}
+                                className="px-2.5 py-1 rounded-lg bento-card text-xs font-semibold"
+                              >
+                                Sửa
+                              </button>
+                              <button
+                                onClick={() => handleDeleteBlock(blk.id)}
+                                className="px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-500 text-xs font-semibold"
+                              >
+                                Xóa
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ---------- TAB 4: TẬP TRUNG & LOFI STUDIO ---------- */}
+            {activeTab === "focus" && (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                <div className="lg:col-span-5">{renderFocusTimerCard()}</div>
+                <div className="lg:col-span-7">
+                  <LofiStudioCard
+                    lofiPlaying={lofiPlaying}
+                    toggleLofi={toggleLofi}
+                    lofiVol={lofiVol}
+                    setLofiVol={handleLofiVolChange}
+                    ambientVols={ambientVols}
+                    updateAmbient={handleAmbientChange}
+                    customAudioUrl={customAudioUrl}
+                    customAudioName={customAudioName}
+                    onUploadAudio={handleUploadCustomAudio}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* ---------- TAB 5: TO-DO BACKLOG & TẠO LỊCH LẶP HÀNG LOẠT ---------- */}
+            {activeTab === "backlog" && (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                {/* Cột Trái: To-do Backlog */}
+                <div className="lg:col-span-6 bento-card rounded-2xl p-4 flex flex-col gap-3 shadow-sm">
+                  <div className="flex items-center justify-between border-b bento-border pb-2.5">
+                    <div>
+                      <h2 className="font-bold text-sm">Danh sách Việc cần làm (Backlog)</h2>
+                      <p className="text-[11px] text-muted">
+                        Còn {todos.filter((t) => !t.completed).length} việc chưa hoàn thành
+                      </p>
+                    </div>
+                  </div>
+
+                  <form onSubmit={handleAddTodo} className="flex flex-col gap-2">
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={newTodoTitle}
+                        onChange={(e) => setNewTodoTitle(e.target.value)}
+                        placeholder="Thêm đầu việc cần làm..."
+                        className="flex-1 px-3 py-2 text-xs rounded-xl bento-subtle border bento-border accent-ring"
+                      />
+                      <button type="submit" className="px-4 py-2 rounded-xl accent-bg text-xs font-bold">
+                        Thêm
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        value={newTodoTag}
+                        onChange={(e) => setNewTodoTag(e.target.value)}
+                        className="px-2.5 py-1.5 text-xs rounded-xl bento-subtle border bento-border"
+                      >
+                        {tags.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={newTodoPriority}
+                        onChange={(e) => setNewTodoPriority(e.target.value)}
+                        className="px-2.5 py-1.5 text-xs rounded-xl bento-subtle border bento-border"
+                      >
+                        {PRIORITIES.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            Ưu tiên: {p.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </form>
+
+                  <div className="flex flex-col gap-2 overflow-y-auto max-h-[480px] pr-1">
+                    {todos.length === 0 ? (
+                      <div className="py-10 text-center text-xs text-muted">Danh sách đang trống.</div>
+                    ) : (
+                      todos.map((todo) => {
+                        const tag = tagMap[todo.tagId] || { name: "Khác", color: "#6366f1" };
+                        const prio = PRIORITIES.find((p) => p.id === todo.priority) || PRIORITIES[1];
+                        return (
+                          <div
+                            key={todo.id}
+                            className={`p-3 rounded-xl bento-subtle border bento-border flex items-center justify-between gap-2 ${
+                              todo.completed ? "opacity-50" : ""
+                            }`}
+                          >
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={!!todo.completed}
+                                onChange={() => handleToggleTodo(todo.id)}
+                                className="mt-1 cursor-pointer"
+                              />
+                              <div className="min-w-0">
+                                <div className={`text-xs font-semibold ${todo.completed ? "line-through" : ""}`}>
+                                  {todo.title}
+                                </div>
+                                <div className="flex items-center gap-2 mt-1">
+                                  <span style={{ color: tag.color }} className="text-[10px] font-bold">
+                                    ● {tag.name}
+                                  </span>
+                                  <span className={`text-[10px] px-1.5 py-0.5 rounded border ${prio.colorClass}`}>
+                                    {prio.label}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {!todo.completed && (
+                                <button
+                                  onClick={() => handleStartTodoInTimer(todo)}
+                                  className="px-2.5 py-1 rounded-lg accent-soft text-[11px] font-bold"
+                                >
+                                  ▶ Làm ngay
+                                </button>
+                              )}
+                              <button
+                                onClick={() => handleDeleteTodo(todo.id)}
+                                className="px-2 py-1 text-rose-500 text-xs"
+                              >
+                                ✕
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+
+                {/* Cột Phải: Bulk Multi-Week Scheduler tích hợp */}
+                <div className="lg:col-span-6 bento-card rounded-2xl p-4 flex flex-col gap-3 shadow-sm">
+                  <div className="border-b bento-border pb-2.5">
+                    <h2 className="font-bold text-sm">Tạo lịch lặp hàng loạt nhiều tuần</h2>
+                    <p className="text-[11px] text-muted">
+                      Phù hợp để nhập nhanh thời khóa biểu môn học, lịch tập thể thao hoặc họp định kỳ nhiều tuần liên tiếp.
+                    </p>
+                  </div>
+                  <BulkSchedulerForm
+                    tags={tags}
+                    existingBlocks={blocks}
+                    onBulkCreate={handleBulkCreateBlocks}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* ---------- TAB 6: THỐNG KÊ HIỆU SUẤT (ANALYTICS) ---------- */}
+            {activeTab === "analytics" && (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                {/* 3 thẻ KPI nhanh */}
+                <div className="lg:col-span-12 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="bento-card rounded-2xl p-4">
+                    <div className="text-xs text-muted font-semibold uppercase">Tổng thời lượng</div>
+                    <div className="text-2xl font-extrabold accent-text mt-1">
+                      {formatDurationVi(analyticsData.totalMins)}
+                    </div>
+                  </div>
+                  <div className="bento-card rounded-2xl p-4">
+                    <div className="text-xs text-muted font-semibold uppercase">Số hoạt động</div>
+                    <div className="text-2xl font-extrabold mt-1">
+                      {analyticsData.completedCount} / {analyticsData.totalCount}
+                    </div>
+                  </div>
+                  <div className="bento-card rounded-2xl p-4">
+                    <div className="text-xs text-muted font-semibold uppercase">Tỷ lệ hoàn thành</div>
+                    <div className="text-2xl font-extrabold text-emerald-500 mt-1">
+                      {analyticsData.completionRate}%
+                    </div>
+                  </div>
+                </div>
+
+                {/* Biểu đồ tròn phân bổ theo Danh mục */}
+                <div className="lg:col-span-6 bento-card rounded-2xl p-4 flex flex-col gap-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-bold text-sm">Phân bổ thời gian theo danh mục</h2>
+                    <div className="flex bento-subtle p-0.5 rounded-lg text-xs">
+                      {[
+                        { id: "day", label: "Ngày" },
+                        { id: "week", label: "7 ngày" },
+                        { id: "month", label: "30 ngày" }
+                      ].map((r) => (
+                        <button
+                          key={r.id}
+                          onClick={() => setAnalyticsRange(r.id)}
+                          className={`px-2.5 py-1 rounded-md font-semibold ${
+                            analyticsRange === r.id ? "accent-bg" : "text-muted"
+                          }`}
+                        >
+                          {r.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {analyticsData.totalMins === 0 ? (
+                    <div className="py-12 text-center text-xs text-muted">
+                      Chưa có dữ liệu trong khoảng thời gian này.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
+                      <div className="sm:col-span-5 flex justify-center">
+                        <div className="relative w-36 h-36 flex items-center justify-center">
+                          <svg viewBox="0 0 36 36" className="w-full h-full -rotate-90">
+                            <circle
+                              cx="18"
+                              cy="18"
+                              r="15.915"
+                              fill="transparent"
+                              stroke="currentColor"
+                              strokeWidth="3.8"
+                              className="opacity-15"
+                            />
+                            {(() => {
+                              let acc = 0;
+                              return analyticsData.breakdown.map((item) => {
+                                const dash = `${item.percent} ${100 - item.percent}`;
+                                const offset = 100 - acc;
+                                acc += item.percent;
+                                return (
+                                  <circle
+                                    key={item.id}
+                                    cx="18"
+                                    cy="18"
+                                    r="15.915"
+                                    fill="transparent"
+                                    stroke={item.color}
+                                    strokeWidth="3.8"
+                                    strokeDasharray={dash}
+                                    strokeDashoffset={offset}
+                                  />
+                                );
+                              });
+                            })()}
+                          </svg>
+                          <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                            <span className="text-[10px] text-muted">Tổng</span>
+                            <span className="text-xs font-bold font-mono">
+                              {formatDurationVi(analyticsData.totalMins)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="sm:col-span-7 flex flex-col gap-2.5">
+                        {analyticsData.breakdown.map((item) => (
+                          <div key={item.id} className="flex flex-col gap-1">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="flex items-center gap-1.5 font-semibold">
+                                <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: item.color }} />
+                                {item.name}
+                              </span>
+                              <span className="font-mono text-[11px] text-muted">
+                                {formatDurationVi(item.minutes)} ({item.percent}%)
+                              </span>
+                            </div>
+                            <div className="w-full h-2 bento-subtle rounded-full overflow-hidden">
+                              <div
+                                className="h-full rounded-full"
+                                style={{ width: `${item.percent}%`, backgroundColor: item.color }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Biểu đồ cột giờ làm việc trong tuần */}
+                <div className="lg:col-span-6 bento-card rounded-2xl p-4 flex flex-col gap-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-bold text-sm">Nhịp độ làm việc trong tuần</h2>
+                    <span className="text-xs text-muted font-mono">
+                      Tuần {formatShortVNDate(weekStartStr)}
+                    </span>
+                  </div>
+                  <div className="flex-1 flex items-end justify-between gap-2 pt-6 pb-2 min-h-[200px]">
+                    {analyticsData.weekDailyBars.map((bar) => {
+                      const maxMins = Math.max(dailyTargetHours * 60, ...analyticsData.weekDailyBars.map((b) => b.minutes), 60);
+                      const pct = Math.round((bar.minutes / maxMins) * 100);
+                      return (
+                        <div key={bar.dateStr} className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end">
+                          <span className="text-[10px] font-mono text-muted">{bar.hours}g</span>
+                          <div className="w-full max-w-[38px] h-36 bento-subtle rounded-xl overflow-hidden flex items-end">
+                            <div
+                              className="w-full rounded-t-lg accent-bg transition-all duration-500"
+                              style={{ height: `${Math.max(4, pct)}%` }}
+                            />
+                          </div>
+                          <span className="text-xs font-bold">{bar.label}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ---------- TAB 7: CÀI ĐẶT, 9 BẢNG MÀU, TAGS & DỮ LIỆU ---------- */}
+            {activeTab === "settings" && (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                {/* Cá nhân hóa tên sổ + 9 bảng màu Aesthetic */}
+                <div className="lg:col-span-7 flex flex-col gap-4">
+                  <div className="bento-card rounded-2xl p-4 flex flex-col gap-3">
+                    <h2 className="font-bold text-sm">Cá nhân hóa Sổ Kế Hoạch</h2>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-xs text-muted block mb-1">Tên sổ kế hoạch</label>
+                        <input
+                          type="text"
+                          value={plannerName}
+                          onChange={(e) => {
+                            setPlannerName(e.target.value);
+                            persistData({ plannerName: e.target.value });
+                          }}
+                          className="w-full px-3 py-2 text-sm font-bold rounded-xl bento-subtle border bento-border accent-ring"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs text-muted block mb-1">Khẩu hiệu / Mô tả ngắn</label>
+                        <input
+                          type="text"
+                          value={plannerSubtitle}
+                          onChange={(e) => {
+                            setPlannerSubtitle(e.target.value);
+                            persistData({ plannerSubtitle: e.target.value });
+                          }}
+                          className="w-full px-3 py-2 text-xs rounded-xl bento-subtle border bento-border accent-ring"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 9 Bảng màu Aesthetic */}
+                  <div className="bento-card rounded-2xl p-4 flex flex-col gap-3">
+                    <div className="flex items-center justify-between">
+                      <h2 className="font-bold text-sm">9 Bảng màu Aesthetic</h2>
+                      <span className="text-xs text-muted">Đang dùng: {activeTheme.name}</span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                      {THEME_PALETTES.map((pal) => {
+                        const selected = pal.id === themeId;
+                        return (
+                          <button
+                            key={pal.id}
+                            onClick={() => {
+                              setThemeId(pal.id);
+                              persistData({ themeId: pal.id });
+                              showToast("Đã đổi giao diện: " + pal.name);
+                            }}
+                            className={`p-3 rounded-xl border text-left transition flex flex-col gap-2 ${
+                              selected ? "ring-2 ring-indigo-500 border-transparent" : "bento-border hover:opacity-90"
+                            }`}
+                            style={{ backgroundColor: pal.preview[1], color: pal.vars["--text-main"] }}
+                          >
+                            <div className="flex items-center gap-1.5">
+                              {pal.preview.map((hex, idx) => (
+                                <span
+                                  key={idx}
+                                  className="w-4 h-4 rounded-full border border-black/15"
+                                  style={{ backgroundColor: hex }}
+                                />
+                              ))}
+                            </div>
+                            <div>
+                              <div className="text-xs font-bold">{pal.name}</div>
+                              <div className="text-[10px] opacity-70">
+                                {pal.mode === "dark" ? "Giao diện Tối" : "Giao diện Sáng"}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Quản lý Danh mục (Tags) & Đồng bộ / Xuất Nhập dữ liệu */}
+                <div className="lg:col-span-5 flex flex-col gap-4">
+                  <div className="bento-card rounded-2xl p-4 flex flex-col gap-3">
+                    <h2 className="font-bold text-sm">Quản lý Danh mục (Tags)</h2>
+                    <form onSubmit={handleSaveTag} className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        value={tagFormColor}
+                        onChange={(e) => setTagFormColor(e.target.value)}
+                        className="w-9 h-9 rounded-lg cursor-pointer bg-transparent border-0"
+                      />
+                      <input
+                        type="text"
+                        required
+                        value={tagFormName}
+                        onChange={(e) => setTagFormName(e.target.value)}
+                        placeholder="Tên danh mục mới..."
+                        className="flex-1 px-3 py-2 text-xs rounded-xl bento-subtle border bento-border accent-ring"
+                      />
+                      <button type="submit" className="px-3.5 py-2 rounded-xl accent-bg text-xs font-bold">
+                        {tagFormId ? "Lưu" : "Thêm"}
+                      </button>
+                    </form>
+                    <div className="flex flex-col gap-1.5 max-h-[220px] overflow-y-auto">
+                      {tags.map((t) => (
+                        <div
+                          key={t.id}
+                          className="flex items-center justify-between px-3 py-2 rounded-xl bento-subtle"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="w-3.5 h-3.5 rounded-full" style={{ backgroundColor: t.color }} />
+                            <span className="text-xs font-semibold">{t.name}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              onClick={() => {
+                                setTagFormId(t.id);
+                                setTagFormName(t.name);
+                                setTagFormColor(t.color);
+                              }}
+                              className="px-2 py-0.5 rounded bento-card text-[11px]"
+                            >
+                              Sửa
+                            </button>
+                            <button
+                              onClick={() => handleDeleteTag(t.id)}
+                              className="px-2 py-0.5 rounded bg-rose-500/15 text-rose-500 text-[11px]"
+                            >
+                              Xóa
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Xuất nhập dữ liệu & Đồng bộ Cloud */}
+                  <div className="bento-card rounded-2xl p-4 flex flex-col gap-3">
+                    <h2 className="font-bold text-sm">Đồng bộ Firebase & Xuất dữ liệu</h2>
+                    <div className="p-3 rounded-xl bento-subtle text-xs flex flex-col gap-1">
+                      <div>
+                        <b>Project:</b> <span className="font-mono">{firebaseConfig.projectId}</span>
+                      </div>
+                      <div className="truncate">
+                        <b>Node:</b> <span className="font-mono">{FIREBASE_DB_PATH}</span>
+                      </div>
+                      <div>
+                        <b>Trạng thái:</b> {syncMessage} {lastSyncTime && `(${lastSyncTime})`}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        onClick={() => exportBlocksToICS(blocks, tagMap, plannerName)}
+                        className="py-2 rounded-xl text-xs font-bold accent-bg"
+                      >
+                        📅 Xuất lịch .ICS
+                      </button>
+                      <button
+                        onClick={() => exportBlocksToCSV(blocks, tagMap, plannerName)}
+                        className="py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white"
+                      >
+                        📊 Xuất Excel .CSV
+                      </button>
+                      <button
+                        onClick={handleExportJSON}
+                        className="py-2 rounded-xl text-xs font-semibold bento-subtle border bento-border"
+                      >
+                        ⬇ Sao lưu JSON
+                      </button>
+                      <label className="py-2 rounded-xl text-xs font-semibold bento-subtle border bento-border text-center cursor-pointer">
+                        ⬆ Khôi phục JSON
+                        <input type="file" accept=".json" onChange={handleImportJSON} className="hidden" />
+                      </label>
+                    </div>
+
+                    <button
+                      onClick={() => {
+                        persistData();
+                        showToast("Đã ép đồng bộ dữ liệu lên Cloud!");
+                      }}
+                      className="w-full py-2 rounded-xl text-xs font-semibold bento-subtle border bento-border hover:opacity-85"
+                    >
+                      🔄 Đẩy đồng bộ thủ công lên Firebase
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </main>
+
+          {/* ==================== MODAL 1: THÊM / SỬA CÔNG VIỆC ==================== */}
+          {isBlockModalOpen && (
+            <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-3">
+              <div className="bento-card rounded-2xl max-w-md w-full p-5 shadow-2xl max-h-[90vh] overflow-y-auto">
+                <div className="flex items-center justify-between pb-3 border-b bento-border">
+                  <h3 className="font-bold text-sm md:text-base">
+                    {editingBlock ? "Chỉnh sửa công việc" : "Thêm công việc vào lịch"}
+                  </h3>
+                  <button onClick={() => setIsBlockModalOpen(false)} className="text-muted">
+                    ✕
+                  </button>
+                </div>
+
+                <form onSubmit={handleSaveBlock} className="mt-4 flex flex-col gap-3">
+                  <div>
+                    <label className="text-xs font-semibold text-muted block mb-1">Tên công việc *</label>
+                    <input
+                      type="text"
+                      required
+                      autoFocus
+                      value={formTitle}
+                      onChange={(e) => setFormTitle(e.target.value)}
+                      placeholder="VD: Luật doanh nghiệp, Họp ban nhân sự..."
+                      className="w-full px-3 py-2 text-sm rounded-xl bento-subtle border bento-border accent-ring"
+                    />
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="text-xs text-muted block mb-1">Ngày</label>
+                      <input
+                        type="date"
+                        value={formDate}
+                        onChange={(e) => setFormDate(e.target.value)}
+                        className="w-full px-2 py-2 text-xs rounded-xl bento-subtle border bento-border"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-muted block mb-1">Bắt đầu</label>
+                      <input
+                        type="time"
+                        value={formStartTime}
+                        onChange={(e) => setFormStartTime(e.target.value)}
+                        className="w-full px-2 py-2 text-xs rounded-xl bento-subtle border bento-border"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-muted block mb-1">Kết thúc</label>
+                      <input
+                        type="time"
+                        value={formEndTime}
+                        onChange={(e) => setFormEndTime(e.target.value)}
+                        className="w-full px-2 py-2 text-xs rounded-xl bento-subtle border bento-border"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-xs text-muted block mb-1">Danh mục</label>
+                      <select
+                        value={formTagId}
+                        onChange={(e) => setFormTagId(e.target.value)}
+                        className="w-full px-3 py-2 text-xs rounded-xl bento-subtle border bento-border"
+                      >
+                        {tags.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs text-muted block mb-1">Độ ưu tiên</label>
+                      <select
+                        value={formPriority}
+                        onChange={(e) => setFormPriority(e.target.value)}
+                        className="w-full px-3 py-2 text-xs rounded-xl bento-subtle border bento-border"
+                      >
+                        {PRIORITIES.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-xs text-muted block mb-1">Ghi chú</label>
+                    <textarea
+                      rows="3"
+                      value={formNotes}
+                      onChange={(e) => setFormNotes(e.target.value)}
+                      placeholder="Phòng học, tài liệu đính kèm, mục tiêu..."
+                      className="w-full px-3 py-2 text-xs rounded-xl bento-subtle border bento-border accent-ring"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsBlockModalOpen(false)}
+                      className="px-4 py-2 rounded-xl text-xs font-semibold bento-subtle"
+                    >
+                      Hủy
+                    </button>
+                    <button type="submit" className="px-5 py-2 rounded-xl text-xs font-bold accent-bg">
+                      {editingBlock ? "Lưu thay đổi" : "Thêm vào lịch"}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {/* ==================== MODAL 2: CHI TIẾT / THAO TÁC NHANH KHI BẤM VÀO BLOCK ==================== */}
+          {inspectingBlock && (
+            <div
+              onClick={() => setInspectingBlock(null)}
+              className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="bento-card rounded-2xl max-w-sm w-full p-5 shadow-2xl flex flex-col gap-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <span
+                      className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold mb-1.5"
+                      style={{
+                        backgroundColor: `${(tagMap[inspectingBlock.tagId]?.color || "#6366f1")}25`,
+                        color: tagMap[inspectingBlock.tagId]?.color || "#6366f1"
+                      }}
+                    >
+                      ● {tagMap[inspectingBlock.tagId]?.name || "Khác"}
+                    </span>
+                    <h3 className={`font-bold text-base ${inspectingBlock.completed ? "line-through opacity-70" : ""}`}>
+                      {inspectingBlock.title}
+                    </h3>
+                  </div>
+                  <button onClick={() => setInspectingBlock(null)} className="text-muted">
+                    ✕
+                  </button>
+                </div>
+
+                <div className="bento-subtle rounded-xl p-3 text-xs flex flex-col gap-1">
+                  <div>
+                    📅 <b>Ngày:</b> {formatShortVNDate(inspectingBlock.date)} ({inspectingBlock.date})
+                  </div>
+                  <div>
+                    🕒 <b>Khung giờ:</b> {inspectingBlock.startTime} – {inspectingBlock.endTime} (
+                    {formatDurationVi(getBlockDurationMinutes(inspectingBlock.startTime, inspectingBlock.endTime))})
+                  </div>
+                  {inspectingBlock.notes && (
+                    <div className="pt-1 border-t bento-border mt-1 text-muted">{inspectingBlock.notes}</div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <button
+                    onClick={() => handleToggleBlockComplete(inspectingBlock.id)}
+                    className={`col-span-2 py-2.5 rounded-xl text-xs font-bold text-white transition ${
+                      inspectingBlock.completed ? "bg-amber-500 hover:bg-amber-600" : "bg-emerald-600 hover:bg-emerald-500"
+                    }`}
+                  >
+                    {inspectingBlock.completed ? "↺ Đánh dấu Chưa hoàn thành" : "✓ Đánh dấu Hoàn thành"}
+                  </button>
+                  <button
+                    onClick={() => openEditBlockModal(inspectingBlock)}
+                    className="py-2 rounded-xl text-xs font-semibold bento-subtle border bento-border"
+                  >
+                    ✎ Chỉnh sửa
+                  </button>
+                  <button
+                    onClick={() => handleDeleteBlock(inspectingBlock.id)}
+                    className="py-2 rounded-xl text-xs font-semibold bg-rose-500/15 text-rose-500"
+                  >
+                    🗑 Xóa việc
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ==================== MODAL 3: TẠO LỊCH LẶP HÀNG LOẠT NHIỀU TUẦN ==================== */}
+          {isBulkModalOpen && (
+            <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-3">
+              <div className="bento-card rounded-2xl max-w-lg w-full p-5 shadow-2xl max-h-[90vh] overflow-y-auto">
+                <div className="flex items-center justify-between pb-3 border-b bento-border mb-3">
+                  <div>
+                    <h3 className="font-bold text-base">Thêm hàng loạt hoạt động theo nhiều tuần</h3>
+                    <p className="text-[11px] text-muted">Sinh tự động các buổi lặp lại & đồng bộ lên Firebase</p>
+                  </div>
+                  <button onClick={() => setIsBulkModalOpen(false)} className="text-muted">
+                    ✕
+                  </button>
+                </div>
+                <BulkSchedulerForm
+                  isModal
+                  tags={tags}
+                  existingBlocks={blocks}
+                  onBulkCreate={handleBulkCreateBlocks}
+                  onClose={() => setIsBulkModalOpen(false)}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* ==================== TOAST THÔNG BÁO NHANH ==================== */}
+          {toastMsg && (
+            <div className="fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-xl accent-bg text-xs font-bold shadow-xl">
+              {toastMsg}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById("root"));
+    root.render(<App />);
+  </script>
+</body>
+</html>
